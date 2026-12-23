@@ -25,18 +25,15 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.ProgressBar
 import android.view.Gravity
-import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.metallic.chiaki.R
-import com.metallic.chiaki.common.LogManager
+import com.metallic.chiaki.cloud.CloudAccount
 import com.metallic.chiaki.common.PsnAccount
-import com.metallic.chiaki.lib.cloudCheck
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.IOException
 
 /**
  * Signs in to PSN in a WebView and returns the PSN Account ID (8 bytes, base64),
@@ -48,8 +45,8 @@ class PsnLoginActivity: AppCompatActivity()
 	companion object
 	{
 		const val EXTRA_ACCOUNT_ID = "psn_account_id"
-		/** Show what the account can stream from the cloud instead of signing the app in. Nothing is stored. */
-		const val EXTRA_CLOUD_CHECK = "cloud_check"
+		/** Sign in for streaming from the cloud (CloudAccount) instead of to the account's consoles */
+		const val EXTRA_CLOUD = "cloud"
 
 		// Where the sign-in page keeps the NPSSO, the token all other PSN sign-ins come from
 		private const val NPSSO_URL = "https://ca.account.sony.com/api/v1/ssocookie"
@@ -151,9 +148,9 @@ class PsnLoginActivity: AppCompatActivity()
 			return true
 		}
 
-		if(intent.getBooleanExtra(EXTRA_CLOUD_CHECK, false))
+		if(intent.getBooleanExtra(EXTRA_CLOUD, false))
 		{
-			checkCloud()
+			signInToCloud()
 			return true
 		}
 
@@ -173,42 +170,38 @@ class PsnLoginActivity: AppCompatActivity()
 		return true
 	}
 
-	private fun checkCloud()
+	/** Keeps the NPSSO for streaming from the cloud. It stays in this process: the result only says that it worked. */
+	private fun signInToCloud()
 	{
 		val npsso = CookieManager.getInstance().getCookie(NPSSO_URL)
 			?.split(';')?.map { it.trim() }?.firstOrNull { it.startsWith("npsso=") }?.removePrefix("npsso=")
 		clearWebSession()
 		if(npsso.isNullOrEmpty())
 		{
-			showError(getString(R.string.cloud_check_error_no_token))
+			showError(getString(R.string.cloud_error_no_token))
 			return
 		}
-		val context = applicationContext
 		lifecycleScope.launch {
-			val report = try
+			try
 			{
-				withContext(Dispatchers.IO) {
-					cloudCheck(npsso, PsnAccount.get(context).ensureCaBundle(), LogManager(context).createNewFile().file.absolutePath)
-				}
+				withContext(Dispatchers.IO) { CloudAccount.get(this@PsnLoginActivity).signIn(npsso) }
+				setResult(RESULT_OK)
+				finish()
 			}
-			catch(e: IOException)
+			catch(e: Exception)
 			{
-				Log.e(TAG, "Cloud check failed", e)
-				e.message ?: e.toString()
+				Log.e(TAG, "Could not store the cloud sign-in", e)
+				showError(getString(R.string.cloud_error_store))
 			}
-			progressBar.visibility = View.GONE
-			showMessage(R.string.cloud_check_title, report)
 		}
 	}
 
-	private fun showError(message: String) = showMessage(R.string.psn_login_error_title, message)
-
-	private fun showMessage(@StringRes title: Int, message: String)
+	private fun showError(message: String)
 	{
 		if(isFinishing)
 			return
 		MaterialAlertDialogBuilder(this)
-			.setTitle(title)
+			.setTitle(R.string.psn_login_error_title)
 			.setMessage(message)
 			.setPositiveButton(android.R.string.ok) { _, _ -> finish() }
 			.setOnCancelListener { finish() }

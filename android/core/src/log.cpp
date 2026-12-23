@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
 #include "log.hpp"
 
+#include <libchiaking/detail/diagnostics/log_queue.hpp>
+#include <libchiaking/platform/platform.hpp>
+
 #include <android/log.h>
 
 #include <cstdarg>
@@ -11,19 +14,26 @@
 static std::mutex mutex;
 static std::FILE *file = nullptr;
 static bool log_verbose = false;
+static int log_number = 0;
 
-void log_open(const char *path, bool verbose)
+int log_open(const char *path, bool verbose)
 {
 	const std::lock_guard lock(mutex);
 	if(file)
 		std::fclose(file);
 	file = path ? std::fopen(path, "w") : nullptr;
 	log_verbose = verbose;
+	return ++log_number;
 }
 
-void log_close()
+void log_close(int number)
 {
-	log_open(nullptr, false);
+	const std::lock_guard lock(mutex);
+	if(number != log_number || !file)
+		return;
+	std::fclose(file);
+	file = nullptr;
+	log_verbose = false;
 }
 
 void log_line(char level, const char *format, ...)
@@ -50,4 +60,22 @@ void log_line(char level, const char *format, ...)
 	std::strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &local);
 	std::fprintf(file, "[%s.%03ld] [%c] %s\n", stamp, now.tv_nsec / 1'000'000, level, text);
 	std::fflush(file);
+}
+
+void log_drain(libchiaking::platform::DefaultPlatform &platform)
+{
+	using Severity = libchiaking::platform::LogSeverity;
+	while(const auto record = platform.log().read())
+	{
+		char level = 'I';
+		switch(record->severity())
+		{
+			case Severity::error: level = 'E'; break;
+			case Severity::warning: level = 'W'; break;
+			case Severity::info: level = 'I'; break;
+			case Severity::verbose: level = 'V'; break;
+			case Severity::debug: level = 'D'; break;
+		}
+		log_line(level, "%s", record->c_str());
+	}
 }

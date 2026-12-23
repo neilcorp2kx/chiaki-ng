@@ -12,10 +12,10 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import androidx.preference.*
+import com.metallic.chiaki.cloud.CloudAccount
 import com.metallic.chiaki.R
 import com.metallic.chiaki.common.Preferences
 import com.metallic.chiaki.common.PsnAccount
-import com.metallic.chiaki.lib.isCoreEngineAvailable
 import com.metallic.chiaki.regist.PsnLoginActivity
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.metallic.chiaki.common.exportAndShareAllSettings
@@ -184,6 +184,7 @@ class SettingsFragment: PreferenceFragmentCompat(), TitleFragment
 				getString(R.string.preferences_psn_account_signed_in, account.accountIdBase64)
 			else
 				getString(R.string.preferences_psn_account_signed_out)
+		preferenceScreen?.findPreference<Preference>("cloud_account")?.isVisible = CloudAccount.get(context).isSignedIn
 	}
 
 	private fun psnAccountClicked()
@@ -349,12 +350,16 @@ class SettingsFragment: PreferenceFragmentCompat(), TitleFragment
 		})
 
 		preferenceScreen.findPreference<Preference>("psn_account")?.setOnPreferenceClickListener { psnAccountClicked(); true }
-		preferenceScreen.findPreference<Preference>("cloud_check")?.let {
-			it.isVisible = isCoreEngineAvailable
-			it.setOnPreferenceClickListener {
-				startActivity(Intent(context, PsnLoginActivity::class.java).putExtra(PsnLoginActivity.EXTRA_CLOUD_CHECK, true))
-				true
-			}
+		preferenceScreen.findPreference<Preference>("cloud_account")?.setOnPreferenceClickListener {
+			MaterialAlertDialogBuilder(context)
+				.setMessage(R.string.cloud_sign_out_message)
+				.setPositiveButton(R.string.action_psn_sign_out) { _, _ ->
+					CloudAccount.get(context).signOut()
+					updatePsnAccountSummary()
+				}
+				.setNegativeButton(android.R.string.cancel) { _, _ -> }
+				.show()
+			true
 		}
 		preferenceScreen.findPreference<Preference>("reset_controls")?.setOnPreferenceClickListener {
 			ControlsLayout.resetAll(context)

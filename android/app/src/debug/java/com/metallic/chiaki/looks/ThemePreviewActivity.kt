@@ -2,9 +2,6 @@
 
 package com.metallic.chiaki.looks
 
-import com.metallic.chiaki.common.LogManager
-import com.metallic.chiaki.common.PsnAccount
-import com.metallic.chiaki.lib.cloudCheck
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -61,13 +58,20 @@ class ThemePreviewActivity: AppCompatActivity()
 		val style = AppStyle.fromValue(intent.getStringExtra("look") ?: AppStyle.CONSOLE_HOME.value)
 			.let { if(it.isClassic) AppStyle.CONSOLE_HOME else it }
 		val screen = intent.getStringExtra("screen") ?: "home"
-		if(screen == "cloudcheck")
+		if(screen == "cloudopen")
 		{
-			// The cloud check with a made-up token, which PSN refuses. The report goes to logcat.
+			// Sign in to the cloud with a made-up token, which PSN refuses. The result goes to logcat.
 			super.onCreate(savedInstanceState)
-			val context = applicationContext
+			val account = com.metallic.chiaki.cloud.CloudAccount.get(this)
+			account.signIn("made-up-token")
+			if(intent.getBooleanExtra("store_only", false))
+			{
+				finish()
+				return
+			}
 			kotlin.concurrent.thread {
-				Log.i("CloudCheck", cloudCheck("made-up-token", PsnAccount.get(context).ensureCaBundle(), LogManager(context).createNewFile().file.absolutePath))
+				val result = try { kotlinx.coroutines.runBlocking { account.open() }; "open" } catch(e: Exception) { e.toString() }
+				Log.i("CloudOpen", "$result, signed in ${account.isSignedIn}")
 			}
 			finish()
 			return
@@ -129,7 +133,7 @@ class ThemePreviewActivity: AppCompatActivity()
 			toggleDiscovery = { toast("Find on network") },
 			openSettings = { toast("Settings") },
 			openStreamSettings = { toast("Stream settings") },
-			registersOverPsn = { it.name == "Bedroom PS5" }))
+			openCloud = {}, registersOverPsn = { it.name == "Bedroom PS5" }))
 		this.home = home
 		setContentView(home.root)
 		home.contentView.padForSystemBars()

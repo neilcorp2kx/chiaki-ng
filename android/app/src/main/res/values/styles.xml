@@ -435,4 +435,17 @@
         <item name="boxCornerRadiusTopStart">14dp</item>
         <item name="boxCornerRadiusTopEnd">14dp</item>
     </style>
+
+    <style name="CloudTab">
+        <item name="android:background">@drawable/cloud_tab_background</item>
+        <item name="android:textColor">@color/cloud_tab_text</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:paddingStart">18dp</item>
+        <item name="android:paddingEnd">18dp</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:focusable">true</item>
+        <item name="android:clickable">true</item>
+        <item name="android:fontFeatureSettings">tnum</item>
+    </style>
 </resources>

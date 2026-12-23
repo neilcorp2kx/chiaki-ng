@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
 // Home streaming on chiaki-ng-core (libchiaking), behind the same Kotlin Session as chiaki-jni.
+#include "account.hpp"
 #include "audio.hpp"
 #ifdef CORE_DEMO
 #include "demo.hpp"
@@ -10,7 +11,6 @@
 
 #include <libchiaking/chiaki_ng.hpp>
 #include <libchiaking/consoles.hpp>
-#include <libchiaking/detail/diagnostics/log_queue.hpp>
 #include <libchiaking/platform/default.hpp>
 #include <libchiaking/platform/platform.hpp>
 #include <libchiaking/play.hpp>
@@ -32,6 +32,7 @@
 #include <string>
 #include <thread>
 
+namespace catalog = libchiaking::catalog;
 namespace play = libchiaking::play;
 namespace consoles = libchiaking::consoles;
 namespace media = libchiaking::media;
@@ -249,6 +250,95 @@ static const char *status_text(play::ConnectStep step)
 	}
 }
 
+/// What the app's connect screens match on, see ConnectProgress.kt
+static std::string status_text(const play::LaunchProgress &progress)
+{
+	using enum play::LaunchActivity;
+	switch(progress.activity().value_or(clearing_with_catalog))
+	{
+		case loading_library: return "Checking your games…";
+		case reserving_server: return "Asking for a server…";
+		case measuring_datacenters:
+		case waiting_for_datacenter_choice:
+		case measuring_bandwidth: return "Finding the nearest server…";
+		case allocating_server:
+			if(const auto place = progress.queue_position())
+				return "Waiting for a server…\nPlace " + std::to_string(*place) + " in the queue";
+			return "Waiting for a server…";
+		case migrating_data:
+			if(const auto percent = progress.migration_percent())
+				return "Moving your saved data…\n" + std::to_string(*percent) + "%";
+			return "Moving your saved data…";
+		case connecting_to_server: return "Connecting to the server…";
+		default: return "Checking the game…";
+	}
+}
+
+static std::string refusal_text(const catalog::LaunchRefusal &refusal)
+{
+	using enum catalog::LaunchRefusal::Kind;
+	switch(refusal.kind())
+	{
+		case add_to_library: return "Add this game to your library in the PlayStation Store first.";
+		case buy_to_stream:
+		case purchase_needed: return "This game has to be bought before you can stream it.";
+		case needs_premium: return "This game needs PlayStation Plus Premium.";
+		case not_streamable:
+		case streaming_unavailable:
+		case title_taken_down:
+		case refused_by_service: return "PlayStation does not stream this game right now.";
+		case unannounced:
+		case not_released: return "This game is not out yet.";
+		case check_unavailable: return "The game could not be checked. Try again in a moment.";
+		default: return "PlayStation does not list this game for your account.";
+	}
+}
+
+static std::string refusal_text(const play::LaunchRefused &refused)
+{
+	using enum play::LaunchRefused::Kind;
+	switch(refused.kind())
+	{
+		case not_cleared:
+			if(const auto *refusal = refused.clearance())
+				return refusal_text(*refusal);
+			break;
+		case privacy_settings: return "Review the privacy settings of your PlayStation account first.";
+		case membership_rejected:
+		case outside_streaming_plan: return "Your PlayStation Plus plan does not include streaming this game.";
+		case no_reachable_datacenter: return "No PlayStation server could be reached with a good enough connection.";
+		case no_server: return "No server became free. Try again later.";
+		case sign_in_expired: return "Your cloud sign-in has expired. Sign out of cloud games and in again.";
+		case store_region: return "This game belongs to another PlayStation Store region.";
+		default: break;
+	}
+	std::string text = "PlayStation did not start the game.";
+	if(refused.http_status())
+		text += " (HTTP " + std::to_string(refused.http_status()) + ")";
+	return text;
+}
+
+static std::string refusal_text(const play::StartRefusal &refusal)
+{
+	using enum play::StartRefusal::Kind;
+	switch(refusal.kind())
+	{
+		case busy: return "The last game is still closing. Try again in a moment.";
+		case needs_psn_sign_in:
+		case sign_in_expired: return "Your cloud sign-in has expired. Sign out of cloud games and in again.";
+		default: return "The cloud stream could not be started.";
+	}
+}
+
+/// A game to stream from the cloud
+struct CloudRequest
+{
+	std::shared_ptr<CloudAccount> account;
+	catalog::ProductId title;
+	play::Preferences preferences;
+	int haptics_percent;
+};
+
 struct Request
 {
 	std::string host;
@@ -269,15 +359,21 @@ public:
 		credentials_(stock_.threading()), saved_consoles_(stock_.threading()), records_(stock_.threading()),
 		video_(make_video())
 	{
-		log_thread_ = std::thread([this] {
-			while(!log_stop_)
-			{
-				drain_log();
-				std::this_thread::sleep_for(std::chrono::milliseconds(50));
-			}
-			drain_log();
-		});
+		start_log_thread();
 		ready_ = prepare(std::move(request));
+	}
+
+	CoreSession(JNIEnv *env, jobject java_session, CloudRequest request)
+		: java_(env, java_session), haptics_(request.haptics_percent), account_(std::move(request.account)),
+		title_(std::move(request.title)), preferences_(request.preferences), generation_(consoles::Generation::ps5),
+		hardware_id_(*consoles::HardwareId::from_bytes(std::array<std::byte, consoles::HardwareId::size>{})),
+		credentials_(stock_.threading()), saved_consoles_(stock_.threading()), records_(stock_.threading()),
+		video_(make_video())
+	{
+		start_log_thread();
+		library_ = account_->library();
+		player_ = account_->player();
+		ready_ = true;
 	}
 
 	~CoreSession() override
@@ -296,11 +392,26 @@ public:
 	}
 
 	bool ready() const { return ready_; }
+	/// Number of the log the session writes to
+	int log = 0;
 
 	bool start()
 	{
 		if(!ready_ || session_)
 			return false;
+		if(account_)
+		{
+			auto started = library_->play().start_on_cloud(player_, *title_, preferences_, {}, *this, *this);
+			if(!started)
+			{
+				log_line('E', "session: cloud start refused (%d)", static_cast<int>(started.error().kind()));
+				java_.quit(quit_stream_unknown, refusal_text(started.error()));
+				return true;
+			}
+			session_ = std::move(started.value());
+			live_ = session_.get();
+			return true;
+		}
 		const auto console = library_->consoles().find(hardware_id_);
 		if(!console)
 			return false;
@@ -353,7 +464,8 @@ public:
 private:
 	VideoDecoder make_video()
 	{
-		const auto picture = preferences_.picture.on_console(generation_);
+		const auto picture = account_ ? preferences_.picture.on_cloud(catalog::ServiceGeneration::ps5_cloud)
+			: preferences_.picture.on_console(generation_);
 		return VideoDecoder(static_cast<int32_t>(picture.width()), static_cast<int32_t>(picture.height()),
 			picture.codec() != media::VideoCodec::h264, {
 				.presented = [this] { if(auto *s = live_.load()) (void)s->video_presented(); },
@@ -396,28 +508,26 @@ private:
 		return true;
 	}
 
-	void drain_log()
+	void start_log_thread()
 	{
-		static constexpr char levels[] = {'E', 'W', 'I', 'V', 'D'};
-		while(const auto record = stock_.log().read())
-		{
-			char level = 'I';
-			switch(record->severity())
+		log_thread_ = std::thread([this] {
+			auto &platform = account_ ? account_->stock() : stock_;
+			while(!log_stop_)
 			{
-				case platform::LogSeverity::error: level = levels[0]; break;
-				case platform::LogSeverity::warning: level = levels[1]; break;
-				case platform::LogSeverity::info: level = levels[2]; break;
-				case platform::LogSeverity::verbose: level = levels[3]; break;
-				case platform::LogSeverity::debug: level = levels[4]; break;
+				log_drain(platform);
+				std::this_thread::sleep_for(std::chrono::milliseconds(50));
 			}
-			log_line(level, "%s", record->c_str());
-		}
+			log_drain(platform);
+		});
 	}
 
 	// MediaSink, on the session's thread
 	void on_stream_description(const media::StreamDescription &description) override
 	{
 		audio_.push({.kind = media::AudioUnit::Kind::format, .format = description.audio});
+		if(description.picture)
+			log_line('I', "session: granted %ux%u at %u fps, codec %d", description.picture->width, description.picture->height,
+				description.picture->max_fps, static_cast<int>(description.picture->codec));
 	}
 	media::VideoResult on_video(const media::VideoUnit &unit) override
 	{
@@ -467,6 +577,22 @@ private:
 		if(const char *text = status_text(progress.step))
 			java_.status(text);
 	}
+	void on_launch_progress(const play::LaunchProgress &progress) override
+	{
+		auto text = status_text(progress);
+		if(text == last_launch_status_)
+			return;
+		java_.status(text.c_str());
+		last_launch_status_ = std::move(text);
+	}
+	void on_datacenter_chosen(const play::DatacenterChoice &choice) override
+	{
+		log_line('I', "session: server in %s", choice.name().text().c_str());
+	}
+	void on_play_time_left(std::chrono::minutes left, play::PlayTimeLimit) override
+	{
+		log_line('I', "session: %d minutes left to play", static_cast<int>(left.count()));
+	}
 	void on_login_pin_needed(bool incorrect) override { java_.login_pin(incorrect); }
 	void on_ended(const play::Outcome &outcome) override
 	{
@@ -475,6 +601,8 @@ private:
 			detail = outcome.quit()->text();
 		if(detail.empty() && outcome.reason())
 			detail = outcome.reason()->detail();
+		if(const auto *refused = outcome.launch_refused())
+			detail = refusal_text(*refused);
 		log_line('I', "session: ended (ending %d, cause %d) %s", static_cast<int>(outcome.ending()),
 			outcome.cause() ? static_cast<int>(*outcome.cause()) : -1, detail.c_str());
 		java_.quit(quit_reason(outcome), detail);
@@ -482,6 +610,9 @@ private:
 
 	JavaEvents java_;
 	HapticsRumble haptics_;
+	/// Set for a stream from the cloud, with the game
+	const std::shared_ptr<CloudAccount> account_;
+	const std::optional<catalog::ProductId> title_;
 	const play::Preferences preferences_;
 	const consoles::Generation generation_;
 	const consoles::HardwareId hardware_id_;
@@ -499,6 +630,7 @@ private:
 	AudioPlayer audio_;
 	VideoDecoder video_;
 	std::optional<play::ConnectStep> last_step_;
+	std::string last_launch_status_;
 	std::shared_ptr<play::Session> session_;
 	std::atomic<bool> log_stop_{false};
 	std::thread log_thread_;
@@ -518,6 +650,18 @@ static std::optional<consoles::Firmware> firmware_from(jint target)
 	}
 }
 
+static std::optional<play::PictureRequest> picture_from(jint height, jint fps, jint bitrate, jint codec)
+{
+	return play::PictureRequest::create(static_cast<uint32_t>(height), static_cast<uint32_t>(fps), static_cast<uint32_t>(bitrate),
+		codec == 2 ? media::VideoCodec::h265_hdr : codec == 1 ? media::VideoCodec::h265 : media::VideoCodec::h264);
+}
+
+static play::ControlsRequest controls_for(jint haptics_percent)
+{
+	return {haptics_percent > 0 ? play::ControllerChoice::dualsense : play::ControllerChoice::dualshock4,
+		play::FeedbackStyle::standard, false};
+}
+
 static CoreSession *self(jlong ptr) { return reinterpret_cast<CoreSession *>(ptr); }
 
 extern "C" {
@@ -535,7 +679,7 @@ JNIEXPORT jlong JNICALL JNI_FCN(create)(JNIEnv *env, jclass, jobject java_sessio
 	jstring host, jbyteArray mac, jint target, jint key_type, jbyteArray regist_key, jbyteArray rp_key,
 	jint height, jint fps, jint bitrate, jint codec, jint haptics_percent)
 {
-	log_open(log_file ? string_from(env, log_file).c_str() : nullptr, verbose);
+	const int log = log_open(log_file ? string_from(env, log_file).c_str() : nullptr, verbose);
 	const auto mac_bytes = bytes_from<consoles::HardwareId::size>(env, mac);
 	const auto regist_bytes = bytes_from<consoles::PairingKeys::registration_key_size>(env, regist_key);
 	const auto rp_bytes = bytes_from<consoles::PairingKeys::remote_play_key_size>(env, rp_key);
@@ -543,38 +687,62 @@ JNIEXPORT jlong JNICALL JNI_FCN(create)(JNIEnv *env, jclass, jobject java_sessio
 	const auto hardware_id = mac_bytes ? consoles::HardwareId::from_bytes(*mac_bytes) : std::nullopt;
 	auto keys = regist_bytes && rp_bytes
 		? consoles::PairingKeys::create(*regist_bytes, *rp_bytes, static_cast<uint32_t>(key_type)) : std::nullopt;
-	const auto video_codec = codec == 2 ? media::VideoCodec::h265_hdr : codec == 1 ? media::VideoCodec::h265 : media::VideoCodec::h264;
-	const auto picture = play::PictureRequest::create(static_cast<uint32_t>(height), static_cast<uint32_t>(fps),
-		static_cast<uint32_t>(bitrate), video_codec);
+	const auto picture = picture_from(height, fps, bitrate, codec);
 	if(!firmware || !hardware_id || !keys || !picture)
 	{
 		log_line('E', "session: invalid request (console type %d, id %d, keys %d, picture %d)",
 			firmware.has_value(), hardware_id.has_value(), keys.has_value(), picture.has_value());
-		log_close();
+		log_close(log);
 		return 0;
 	}
 	play::Preferences preferences;
 	preferences.picture = *picture;
-	preferences.controls = play::ControlsRequest{
-		haptics_percent > 0 ? play::ControllerChoice::dualsense : play::ControllerChoice::dualshock4,
-		play::FeedbackStyle::standard, false};
+	preferences.controls = controls_for(haptics_percent);
 	preferences.reconnect_after_drop = false; // the app reconnects (AutoReconnect)
 	auto session = std::make_unique<CoreSession>(env, java_session,
 		Request{string_from(env, host), *hardware_id, *firmware, std::move(*keys), preferences, haptics_percent});
 	if(!session->ready())
 	{
 		session.reset();
-		log_close();
+		log_close(log);
 		return 0;
 	}
+	session->log = log;
 	log_line('I', "session: chiaki-ng-core engine, %dp%d %d kbit/s codec %d", height, fps, bitrate, codec);
+	return reinterpret_cast<jlong>(session.release());
+}
+
+/// A stream of a game from the cloud, with the account of cloudOpen(). Returns 0 when it cannot be created.
+JNIEXPORT jlong JNICALL JNI_FCN(createCloud)(JNIEnv *env, jclass, jobject java_session, jstring log_file, jboolean verbose,
+	jstring product_id, jint height, jint fps, jint bitrate, jint codec, jint haptics_percent)
+{
+	const int log = log_open(log_file ? string_from(env, log_file).c_str() : nullptr, verbose);
+	auto account = CloudAccount::current();
+	const auto title = catalog::ProductId::parse(string_from(env, product_id));
+	const auto picture = picture_from(height, fps, bitrate, codec);
+	if(!account || !title || !picture)
+	{
+		log_line('E', "session: invalid cloud request (account %d, game %d, picture %d)", account != nullptr, title.has_value(), picture.has_value());
+		log_close(log);
+		return 0;
+	}
+	play::Preferences preferences;
+	preferences.picture = *picture;
+	preferences.controls = controls_for(haptics_percent);
+	// A new connection of the app's would be a new server; the core can go back to this one.
+	preferences.reconnect_after_drop = true;
+	auto session = std::make_unique<CoreSession>(env, java_session,
+		CloudRequest{std::move(account), *title, preferences, haptics_percent});
+	session->log = log;
+	log_line('I', "session: chiaki-ng-core engine, cloud, %dp%d %d kbit/s codec %d", height, fps, bitrate, codec);
 	return reinterpret_cast<jlong>(session.release());
 }
 
 JNIEXPORT void JNICALL JNI_FCN(free)(JNIEnv *, jclass, jlong ptr)
 {
+	const int log = self(ptr)->log;
 	delete self(ptr);
-	log_close();
+	log_close(log);
 }
 
 JNIEXPORT jboolean JNICALL JNI_FCN(start)(JNIEnv *, jclass, jlong ptr) { return self(ptr)->start(); }

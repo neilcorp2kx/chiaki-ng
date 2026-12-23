@@ -2,6 +2,8 @@
 
 package com.metallic.chiaki.main
 
+import com.metallic.chiaki.cloud.CloudAccount
+import com.metallic.chiaki.cloud.CloudGamesActivity
 import com.metallic.chiaki.common.ext.padForSystemBars
 import android.app.ActivityOptions
 import android.content.Intent
@@ -93,6 +95,7 @@ class MainActivity : AppCompatActivity()
 			openStreamSettings = {
 				startActivity(Intent(this, SettingsActivity::class.java).putExtra(SettingsActivity.EXTRA_CATEGORY, "stream"))
 			},
+			openCloud = if(CloudAccount.isAvailable) this::openCloud else null,
 			registersOverPsn = { host -> !host.isRegistered && host.isPS5 && viewModel.psnDeviceNamed(host.name) != null }))
 		this.home = home
 		setContentView(home.root)
@@ -101,6 +104,8 @@ class MainActivity : AppCompatActivity()
 		viewModel.discoveryActive.observe(this, Observer { home.setDiscoveryActive(it) })
 		getSystemService(InputManager::class.java)?.registerInputDeviceListener(inputDeviceListener, null)
 	}
+
+	private fun openCloud() = startActivity(Intent(this, CloudGamesActivity::class.java))
 
 	private val inputDeviceListener = object: InputManager.InputDeviceListener
 	{
@@ -292,6 +297,7 @@ class MainActivity : AppCompatActivity()
 		discoveryMenuItem = discoveryItem
 		val discoveryActive = viewModel.discoveryActive.value ?: false
 		updateDiscoveryMenuItem(discoveryItem, discoveryActive)
+		menu.findItem(R.id.action_cloud).isVisible = CloudAccount.isAvailable
 		return true
 	}
 
@@ -306,6 +312,12 @@ class MainActivity : AppCompatActivity()
 		R.id.action_discover ->
 		{
 			viewModel.discoveryManager.active = !(viewModel.discoveryActive.value ?: false)
+			true
+		}
+
+		R.id.action_cloud ->
+		{
+			openCloud()
 			true
 		}
 

@@ -41,19 +41,21 @@ class StatusLightHomeScreen(activity: Activity, actions: HomeActions): HomeScree
 		binding.root.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
 			// Narrow screens (folded): icon-only header buttons
 			val narrow = v.width / v.resources.displayMetrics.density < 600f
-			for(button in listOf(binding.findButton, binding.addButton))
+			for(button in listOf(binding.cloudButton, binding.findButton, binding.addButton))
 			{
 				val label = button.tag as? CharSequence ?: button.text.also { button.tag = it }
 				val wanted = if(narrow) "" else label
 				if(button.text != wanted)
 					v.post {
 						button.text = wanted
-						if(button === binding.addButton)
+						if(button !== binding.findButton)
 							button.contentDescription = label
 						button.compoundDrawablePadding = if(narrow) 0 else (8 * v.resources.displayMetrics.density).toInt()
 					}
 			}
 		}
+		binding.cloudButton.isVisible = actions.openCloud != null
+		binding.cloudButton.setOnClickListener { actions.openCloud?.invoke() }
 		binding.findButton.setOnClickListener { actions.toggleDiscovery() }
 		binding.addButton.setOnClickListener { actions.addConsole(it) }
 		binding.settingsButton.setOnClickListener { actions.openSettings() }

@@ -84,10 +84,19 @@ data class ConnectInfo(
 	/** > 0: connect as a DualSense client and turn haptics into RumbleEvents at this strength (100 = desktop "Normal") */
 	val hapticsRumblePercent: Int = 0,
 	/** Stream with chiaki-ng-core instead of the classic library. Ignored for PSN connections. */
-	val core: CoreRegistration? = null
+	val core: CoreRegistration? = null,
+	/** Stream this game (its PlayStation Store product id) from the cloud, without a console. host and the keys are not used. */
+	val cloudProductId: String? = null
 ): Parcelable
 {
 	val isPsn get() = duid != null
+	val isCloud get() = cloudProductId != null
+
+	companion object
+	{
+		fun cloud(productId: String, videoProfile: ConnectVideoProfile, hapticsRumblePercent: Int) =
+			ConnectInfo(true, "", ByteArray(0), ByteArray(0), videoProfile, hapticsRumblePercent = hapticsRumblePercent, cloudProductId = productId)
+	}
 }
 
 /** What chiaki-ng-core needs to know about a registered console, besides the keys in ConnectInfo */
@@ -183,22 +192,55 @@ internal class CoreNative
 		@JvmStatic external fun setLoginPin(ptr: Long, pin: String)
 		@JvmStatic external fun stats(ptr: Long): DoubleArray
 		@JvmStatic external fun logInfo(message: String)
-		@JvmStatic external fun cloudCheck(npsso: String, correlationId: String, caFile: String, logFile: String): ByteArray
+		@JvmStatic external fun createCloud(session: Session, logFile: String?, logVerbose: Boolean, productId: String,
+			height: Int, fps: Int, bitrate: Int, codec: Int, hapticsRumblePercent: Int): Long
+		@JvmStatic external fun cloudOpen(npsso: String, device: String, correlationId: String, caFile: String, storageDir: String, logFile: String): ByteArray
+		@JvmStatic external fun cloudIsOpen(): Boolean
+		@JvmStatic external fun cloudClose()
+		@JvmStatic external fun cloudGames(refresh: Boolean, logFile: String): ByteArray?
+		@JvmStatic external fun cloudGamesProgress(): IntArray
 	}
 }
 
 /** Whether ConnectInfo.core can be used on this device */
 val isCoreEngineAvailable get() = CoreNative.isAvailable
 
-/**
- * What the account of this sign-in can stream from PlayStation's cloud, as text to show.
- * The NPSSO gives access to the whole account: it is only used for this call and never stored.
- * Blocks for the network. Only if isCoreEngineAvailable.
- */
-fun cloudCheck(npsso: String, caFile: String, logFile: String): String
+/** The PSN account chiaki-ng-core streams from the cloud with. One at a time, used through CloudAccount. */
+object CloudLibrary
 {
-	check(CoreNative.isAvailable) // loads the library
-	return CoreNative.cloudCheck(npsso, UUID.randomUUID().toString(), caFile, logFile).toString(Charsets.UTF_8)
+	sealed class OpenResult
+	{
+		/** device: identifies this phone to PSN, to pass again the next time */
+		data class Opened(val device: String): OpenResult()
+		/** PSN wants a new sign-in */
+		object Refused: OpenResult()
+		object Failed: OpenResult()
+	}
+
+	/** What games() is doing: the core's catalog::FetchStep, and its pages (expected is null when unknown) */
+	class Progress(val step: Int, val pages: Int, val expected: Int?)
+
+	val isAvailable get() = CoreNative.isAvailable
+	val isOpen get() = CoreNative.isAvailable && CoreNative.cloudIsOpen()
+
+	/** Blocks for the network. device is empty the first time. */
+	fun open(npsso: String, device: String, caFile: String, storageDir: String, logFile: String): OpenResult
+	{
+		check(CoreNative.isAvailable) // loads the library
+		return when(val result = CoreNative.cloudOpen(npsso, device, UUID.randomUUID().toString(), caFile, storageDir, logFile).toString(Charsets.UTF_8))
+		{
+			"refused" -> OpenResult.Refused
+			"failed" -> OpenResult.Failed
+			else -> OpenResult.Opened(result)
+		}
+	}
+
+	fun close() = CoreNative.cloudClose()
+
+	/** Blocks for the network, see CloudGame.parse for the lines. Null on failure. */
+	fun games(refresh: Boolean, logFile: String) = CoreNative.cloudGames(refresh, logFile)?.toString(Charsets.UTF_8)
+
+	val progress get() = CoreNative.cloudGamesProgress().let { Progress(it[0], it[1], it[2].takeIf { n -> n >= 0 }) }
 }
 
 class ErrorCode(val value: Int)
@@ -459,12 +501,20 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean)
 
 	private var nativePtr: Long
 	/** Which library nativePtr belongs to */
-	private val isCore = connectInfo.core != null && !connectInfo.isPsn && CoreNative.isAvailable
+	private val isCore = connectInfo.isCloud || connectInfo.core != null && !connectInfo.isPsn && CoreNative.isAvailable
 	var eventCallback: ((event: Event) -> Unit)? = null
 
 	init
 	{
-		if(isCore)
+		if(connectInfo.cloudProductId != null)
+		{
+			val profile = connectInfo.videoProfile
+			nativePtr = if(!CoreNative.isAvailable) 0L else CoreNative.createCloud(this, logFile, logVerbose, connectInfo.cloudProductId,
+				profile.height, profile.maxFPS, profile.bitrate, profile.codec.value, connectInfo.hapticsRumblePercent)
+			if(nativePtr == 0L)
+				throw CreateError(ErrorCode.UNKNOWN)
+		}
+		else if(isCore)
 		{
 			val core = connectInfo.core!!
 			val profile = connectInfo.videoProfile

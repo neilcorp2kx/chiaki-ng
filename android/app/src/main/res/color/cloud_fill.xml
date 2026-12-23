@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Shows on every look's background, also where the surface has the background's color -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:alpha="0.11" android:color="?attr/colorOnSurface" />
+</selector>

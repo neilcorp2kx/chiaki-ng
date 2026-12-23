@@ -131,7 +131,7 @@ class StreamActivity : AppCompatActivity()
 		binding = ActivityStreamBinding.inflate(layoutInflater)
 		setContentView(binding.root)
 		overlay = setupOverlay()
-		connectProgress = ConnectProgress(this, connectInfo.isPsn)
+		connectProgress = ConnectProgress(this, connectInfo.isPsn, connectInfo.isCloud)
 		connectScreen = ConnectScreen.create(appStyle, this, binding.connectContainer)?.also {
 			binding.connectContainer.addView(it.root)
 			binding.connectContainer.isVisible = true
@@ -238,7 +238,7 @@ class StreamActivity : AppCompatActivity()
 					.setNegativeButton(R.string.action_quit_session) { _, _ -> finish() }
 					.setOnCancelListener { finish() }
 					.show()
-			}).also { it.start() }
+			}).also { if(!connectInfo.isCloud) it.start() } // chiaki-ng-core reconnects to the same cloud server
 		adjustStreamViewAspect()
 
 		val feedback = ControllerFeedback(this) { viewModel.setControllerConnected(it != null) }
@@ -425,11 +425,23 @@ class StreamActivity : AppCompatActivity()
 		}
 	}
 
+	private val isCloud get() = viewModel.session.connectInfo.isCloud
+
 	private fun leaveStream()
 	{
 		if(viewModel.session.state.value != StreamStateConnected)
 		{
 			finish()
+			return
+		}
+		if(isCloud)
+		{
+			MaterialAlertDialogBuilder(this)
+				.setTitle(R.string.cloud_leave_title)
+				.setMessage(R.string.cloud_leave_message)
+				.setPositiveButton(R.string.cloud_leave) { _, _ -> finish() }
+				.setNegativeButton(android.R.string.cancel) { _, _ -> }
+				.show()
 			return
 		}
 		when(Preferences(this).leaveAction)
@@ -518,14 +530,14 @@ class StreamActivity : AppCompatActivity()
 			{
 				binding.liveEdgeView.struggling = StreamLook.struggling(stats.packetLoss, fps, profile.maxFPS)
 				binding.filterStatsTextView.text = StreamLook.formatStats(appStyle, profile.height, fps, stats.bitrateMbps,
-					stats.packetLoss, stats.rttMs, viewModel.session.connectInfo.isPsn,
+					stats.packetLoss, stats.rttMs, viewModel.session.connectInfo.isPsn || isCloud,
 					controllerFeedback?.takeIf { it.controller != null }?.description,
-					filterStats, getString(R.string.stream_stats_route_psn), getString(R.string.stream_stats_route_lan))
+					filterStats, getString(if(isCloud) R.string.stream_stats_route_cloud else R.string.stream_stats_route_psn), getString(R.string.stream_stats_route_lan))
 				return
 			}
 			lines += String.format("%dx%d · %.0f fps · %.1f Mbit/s · loss %.1f%% · RTT %.0f ms%s",
 				profile.width, profile.height, fps, stats.bitrateMbps, stats.packetLoss * 100.0, stats.rttMs,
-				if(viewModel.session.connectInfo.isPsn) " · PSN" else " · LAN")
+				if(isCloud) " · cloud" else if(viewModel.session.connectInfo.isPsn) " · PSN" else " · LAN")
 			controllerFeedback?.let { lines += "Controller: ${it.description}" }
 		}
 		filterStats?.let { lines += it }
@@ -539,7 +551,7 @@ class StreamActivity : AppCompatActivity()
 		connectProgress.reset()
 		if(!session.connectInfo.isPsn)
 		{
-			session.setStatus(getString(R.string.status_connecting_lan))
+			session.setStatus(getString(if(isCloud) R.string.status_connecting_cloud else R.string.status_connecting_lan))
 			session.resume()
 			logInputSetup()
 			return
@@ -636,6 +648,9 @@ class StreamActivity : AppCompatActivity()
 		overlay.microphoneSwitch.isChecked = false
 		viewModel.session.pause()
 		filterRenderer?.let { binding.filterSurfaceView.onPause() }
+		// Coming back would ask for a new server and start the game again: go back to the games instead.
+		if(isCloud && !isChangingConfigurations)
+			finish()
 	}
 
 	override fun onDestroy()
@@ -836,7 +851,7 @@ class StreamActivity : AppCompatActivity()
 			{
 				if(dialogContents != StreamQuitDialog)
 				{
-					if(state.reason.isError && autoReconnect.onQuit(state.reason))
+					if(state.reason.isError && !isCloud && autoReconnect.onQuit(state.reason))
 					{
 						// Reconnecting by itself: keep the connecting screen up, no error.
 						showConnectScreen(true)
@@ -846,7 +861,8 @@ class StreamActivity : AppCompatActivity()
 						dialog?.dismiss()
 						val reasonStr = state.reasonString
 						val dialog = MaterialAlertDialogBuilder(this)
-							.setMessage(getString(R.string.alert_message_session_quit, state.reason.toString())
+							.setMessage(if(isCloud && !reasonStr.isNullOrBlank()) reasonStr
+								else getString(R.string.alert_message_session_quit, state.reason.toString())
 									+ (if(reasonStr != null) "\n$reasonStr" else ""))
 							.setPositiveButton(R.string.action_reconnect) { _, _ ->
 								dialog = null

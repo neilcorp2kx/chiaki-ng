@@ -15,6 +15,8 @@ class HomeActions(
 	val toggleDiscovery: () -> Unit,
 	val openSettings: () -> Unit,
 	val openStreamSettings: () -> Unit,
+	/** The games to stream from the cloud, or null if this device cannot */
+	val openCloud: (() -> Unit)?,
 	/** The console is not registered, but on the signed-in PSN account, so it registers without a PIN */
 	val registersOverPsn: (DisplayHost) -> Boolean)
 

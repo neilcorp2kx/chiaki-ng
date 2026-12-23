@@ -57,6 +57,10 @@
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode" />
 
         <activity
+            android:name=".cloud.CloudGamesActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|smallestScreenSize|screenLayout" />
+
+        <activity
             android:name=".settings.SettingsActivity" />
 
         <activity

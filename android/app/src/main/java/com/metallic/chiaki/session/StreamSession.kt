@@ -11,6 +11,7 @@ import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import com.metallic.chiaki.common.LogManager
 import com.metallic.chiaki.lib.*
+import kotlin.concurrent.thread
 
 sealed class StreamState
 object StreamStateIdle: StreamState()
@@ -108,9 +109,19 @@ class StreamSession(
 
 	private fun disposeSession()
 	{
-		session?.stop()
-		session?.dispose()
-		session = null
+		val session = session ?: return
+		this.session = null
+		if(!connectInfo.isCloud)
+		{
+			session.stop()
+			session.dispose()
+			return
+		}
+		// Giving the server back takes requests over the internet, so do not wait for it here.
+		session.eventCallback = null
+		session.setSurface(null)
+		session.stop()
+		thread(name = "cloud session closing") { session.dispose() }
 	}
 
 	fun pause()

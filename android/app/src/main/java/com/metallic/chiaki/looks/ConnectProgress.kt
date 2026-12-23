@@ -10,11 +10,17 @@ import com.metallic.chiaki.R
  * Groups the session's status messages (StreamSession.status) into a few connection steps.
  * The status text comes from the native session (chiaki-jni.c) and StreamActivity.
  */
-class ConnectProgress(context: Context, val psn: Boolean)
+class ConnectProgress(context: Context, val psn: Boolean, val cloud: Boolean = false)
 {
 	class Step(@StringRes val active: Int, @StringRes val done: Int)
 
-	val steps = if(psn)
+	val steps = if(cloud)
+		listOf(
+			Step(R.string.connect_step_cloud_check, R.string.connect_step_cloud_check_done),
+			Step(R.string.connect_step_cloud_server, R.string.connect_step_cloud_server_done),
+			Step(R.string.connect_step_cloud_connect, R.string.connect_step_cloud_connect_done),
+			Step(R.string.connect_step_picture, R.string.connect_step_picture_done))
+	else if(psn)
 		listOf(
 			Step(R.string.connect_step_psn_sign_in, R.string.connect_step_psn_sign_in_done),
 			Step(R.string.connect_step_psn_session, R.string.connect_step_psn_session_done),
@@ -30,7 +36,19 @@ class ConnectProgress(context: Context, val psn: Boolean)
 	/** Start of a status message, its step, and whether the message adds detail to the step's own name */
 	private class Rule(val prefix: String, val step: Int, val detail: Boolean)
 
-	private val rules = if(psn)
+	private val rules = if(cloud)
+		listOf(
+			Rule("Checking the game", 0, false),
+			Rule("Checking your games", 0, true),
+			Rule("Asking for a server", 1, true),
+			Rule("Finding the nearest server", 1, true),
+			Rule("Waiting for a server", 1, true),
+			Rule("Moving your saved data", 1, true),
+			Rule("Connecting to the server", 2, false),
+			Rule("Measuring the network", 3, true),
+			Rule("Starting the video stream", 3, true),
+			Rule("Waiting for the first picture", 3, true))
+	else if(psn)
 		listOf(
 			Rule(context.getString(R.string.status_connecting_psn).trimEnd('…'), 0, false),
 			Rule("Checking the network", 1, true),

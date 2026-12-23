@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Consoles screen of the Status light look -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/homeRoot"
     android:layout_width="match_parent"
@@ -21,18 +22,23 @@
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_marginEnd="12dp"
             android:layout_weight="1"
             android:orientation="vertical">
 
             <TextView
                 android:id="@+id/titleTextView"
                 style="@style/StatusLight.Display"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+                android:layout_width="match_parent"
+                android:layout_height="36dp"
+                android:gravity="center_vertical"
                 android:text="@string/home_title"
                 android:textSize="28sp"
                 android:maxLines="1"
-                android:ellipsize="end"
+                app:autoSizeMaxTextSize="28sp"
+                app:autoSizeMinTextSize="14sp"
+                app:autoSizeStepGranularity="1sp"
+                app:autoSizeTextType="uniform"
                 android:accessibilityHeading="true" />
 
             <LinearLayout
@@ -59,10 +65,19 @@
         </LinearLayout>
 
         <TextView
+            android:id="@+id/cloudButton"
+            style="@style/StatusLight.Button"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:drawableStart="@drawable/ic_look_cloud"
+            android:text="@string/cloud_title" />
+
+        <TextView
             android:id="@+id/findButton"
             style="@style/StatusLight.Button"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
             android:drawableStart="@drawable/ic_look_find"
             android:text="@string/home_find_on_network" />
 

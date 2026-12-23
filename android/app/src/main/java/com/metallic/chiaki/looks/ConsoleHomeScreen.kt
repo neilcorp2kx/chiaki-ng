@@ -32,9 +32,20 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 		it.glyph = ContextCompat.getDrawable(activity, R.drawable.ic_look_add)?.mutate()?.apply { setTint(ContextCompat.getColor(activity, R.color.ch_lumen)) }
 		it.contentDescription = activity.getString(R.string.home_add_tile)
 	}
-	/** Key of the chosen console, or null for the add tile */
+	/** Games from the cloud, between the consoles and the add tile */
+	private val cloudTile = actions.openCloud?.let {
+		ConsoleTileView(activity).also { tile ->
+			tile.glyph = ContextCompat.getDrawable(activity, R.drawable.ic_look_cloud)
+			tile.contentDescription = activity.getString(R.string.cloud_title)
+		}
+	}
+	/** The tiles after the consoles */
+	private val extraTiles = listOfNotNull(cloudTile, addTile)
+	/** Key of the chosen console, or null for one of the extra tiles */
 	private var chosenKey: String? = null
-	private var chosenIndex = 0
+	/** Which of the extra tiles is chosen, when chosenKey is null */
+	private var chosenExtra = extraTiles.size - 1
+	private var chosenIndex = extraTiles.size - 1
 	private var hostsSet = false
 
 	init
@@ -42,7 +53,7 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 		binding.findButton.setOnClickListener { actions.toggleDiscovery() }
 		binding.settingsButton.setOnClickListener { actions.openSettings() }
 		binding.secondaryButton.setOnClickListener {
-			if(items.getOrNull(chosenIndex) == null) actions.openSettings() else actions.openStreamSettings()
+			if(items.getOrNull(chosenIndex) == null && !cloudChosen) actions.openSettings() else actions.openStreamSettings()
 		}
 		binding.root.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
 			val narrow = v.width / v.resources.displayMetrics.density < 600f
@@ -51,20 +62,24 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 				v.post { binding.heroNameTextView.textSize = size }
 			binding.clock.isVisible = !narrow
 		}
-		setupTile(addTile, -1)
-		binding.tilesLayout.addView(addTile)
+		extraTiles.forEachIndexed { i, tile ->
+			setupTile(tile) { items.size + i }
+			binding.tilesLayout.addView(tile)
+		}
 		show()
 	}
 
-	private fun setupTile(tile: ConsoleTileView, index: Int)
+	private val cloudChosen get() = cloudTile != null && chosenIndex == items.size
+
+	private fun setupTile(tile: ConsoleTileView, index: () -> Int)
 	{
 		tile.setOnFocusChangeListener { _, hasFocus ->
 			if(hasFocus)
-				choose(if(index < 0) items.size else index)
+				choose(index())
 			tile.invalidate()
 		}
 		tile.setOnClickListener {
-			val i = if(index < 0) items.size else index
+			val i = index()
 			if(i != chosenIndex)
 				choose(i)
 			else
@@ -80,7 +95,8 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 		{
 			val tile = ConsoleTileView(activity)
 			tile.glyph = ContextCompat.getDrawable(activity, R.drawable.ic_look_console)
-			setupTile(tile, tiles.size)
+			val index = tiles.size
+			setupTile(tile) { index }
 			if(tiles.isEmpty() && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O)
 				tile.isFocusedByDefault = true
 			tiles += tile
@@ -95,8 +111,9 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 		val keyIndex = items.indexOfFirst { it.second.key == chosenKey }
 		chosenIndex = when
 		{
-			chosenKey == null && hostsSet -> items.size
+			chosenKey == null && hostsSet -> items.size + chosenExtra
 			keyIndex >= 0 -> keyIndex
+			items.isEmpty() -> chosenExtra
 			else -> 0
 		}
 		chosenKey = items.getOrNull(chosenIndex)?.second?.key
@@ -114,13 +131,15 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 			return show()
 		chosenIndex = index
 		chosenKey = items.getOrNull(index)?.second?.key
+		if(chosenKey == null)
+			chosenExtra = (index - items.size).coerceIn(extraTiles.indices)
 		show()
 	}
 
 	private fun show()
 	{
-		val all = tiles + addTile
-		val index = chosenIndex.coerceIn(0, items.size)
+		val all = tiles + extraTiles
+		val index = chosenIndex.coerceIn(all.indices)
 		all.forEachIndexed { i, tile -> tile.chosen = i == index }
 		all.getOrNull(index)?.let { tile ->
 			binding.tilesScrollView.post {
@@ -128,6 +147,19 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 			}
 		}
 		val item = items.getOrNull(index)
+		if(item == null)
+			binding.primaryButton.setOnClickListener { primaryAction(it) }
+		if(item == null && cloudChosen)
+		{
+			binding.ambientView.warm = false
+			binding.heroNameTextView.setText(R.string.cloud_title)
+			binding.heroStateTextView.setText(R.string.cloud_tile_body)
+			binding.heroAppTextView.isVisible = false
+			binding.primaryButton.setText(R.string.cloud_browse)
+			binding.secondaryButton.setText(R.string.action_stream_settings)
+			binding.optionsButton.isVisible = false
+			return
+		}
 		if(item == null)
 		{
 			// The add tile, or no consoles yet
@@ -162,7 +194,9 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 	private fun primaryAction(source: View)
 	{
 		val item = items.getOrNull(chosenIndex)
-		if(item == null)
+		if(item == null && cloudChosen)
+			actions.openCloud?.invoke()
+		else if(item == null)
 			actions.addConsole(source)
 		else
 			actions.play(item.first)
@@ -181,7 +215,7 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 
 	override fun setControllerConnected(connected: Boolean)
 	{
-		binding.hintTextView.isVisible = connected && items.size > 1
+		binding.hintTextView.isVisible = connected && items.size + extraTiles.size > 2
 	}
 
 	override fun onKeyDown(keyCode: Int): Boolean
