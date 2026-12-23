@@ -46,19 +46,23 @@ class CloudAccount private constructor(private val context: Context)
 	private val gamesFile = File(context.noBackupFilesDir, "cloud_games.tsv")
 	/** The lists chiaki-ng-core keeps */
 	private val storageDir = File(context.noBackupFilesDir, "cloud")
+	/** One call to PSN at a time */
 	private val mutex = Mutex()
+	/** Guards the files and epoch. Never held during a call to PSN, so signing out does not wait for one. */
+	private val lock = Any()
+	/** Counts sign-ins and sign-outs: a call that began before the last one must not store anything */
+	private var epoch = 0
 
 	val isSignedIn get() = file.exists()
 
 	/** Keeps the sign-in of the PSN sign-in page */
-	fun signIn(npsso: String)
-	{
+	fun signIn(npsso: String) = synchronized(lock) {
 		signOut()
 		save(npsso, "")
 	}
 
-	fun signOut()
-	{
+	fun signOut(): Unit = synchronized(lock) {
+		epoch++
 		if(isAvailable)
 			CloudLibrary.close()
 		file.delete()
@@ -83,6 +87,7 @@ class CloudAccount private constructor(private val context: Context)
 			throw CloudSignInExpiredException()
 		if(CloudLibrary.isOpen)
 			return
+		val began = synchronized(lock) { epoch }
 		val (npsso, device) = try
 		{
 			String(cipher.decrypt(file.readBytes())).split('\n').let { it[0] to it.getOrElse(1) { "" } }
@@ -91,17 +96,28 @@ class CloudAccount private constructor(private val context: Context)
 		{
 			// For example the Keystore key is gone
 			Log.w(TAG, "Could not read the cloud sign-in", e)
-			file.delete()
+			ifCurrent(began) { file.delete() }
 			throw CloudSignInExpiredException()
 		}
 		val caFile = PsnAccount.get(context).ensureCaBundle()
 		val result = logged({ it is CloudLibrary.OpenResult.Opened }) { log -> CloudLibrary.open(npsso, device, caFile, storageDir.absolutePath, log) }
 		when(result)
 		{
-			is CloudLibrary.OpenResult.Opened -> if(result.device != device) save(npsso, result.device)
+			is CloudLibrary.OpenResult.Opened ->
+			{
+				val current = ifCurrent(began) {
+					if(result.device != device)
+						save(npsso, result.device)
+				}
+				if(!current)
+				{
+					CloudLibrary.close()
+					throw IOException("The cloud sign-in changed meanwhile")
+				}
+			}
 			CloudLibrary.OpenResult.Refused ->
 			{
-				file.delete()
+				ifCurrent(began) { file.delete() }
 				throw CloudSignInExpiredException()
 			}
 			CloudLibrary.OpenResult.Failed -> throw IOException("Could not reach PlayStation Network")
@@ -117,13 +133,21 @@ class CloudAccount private constructor(private val context: Context)
 	/** Reads the games from PSN: a minute or more the first time, then chiaki-ng-core keeps most of it for a while. */
 	suspend fun games(refresh: Boolean): List<CloudGame> = withContext(Dispatchers.IO) {
 		mutex.withLock {
+			val began = synchronized(lock) { epoch }
 			openLocked()
 			val lines = logged({ it != null }) { log -> CloudLibrary.games(refresh, log) }
 				?: throw IOException("Could not read your games from PlayStation")
-			if(isSignedIn)
-				gamesFile.writeText(lines)
+			ifCurrent(began) { gamesFile.writeText(lines) }
 			CloudGame.parse(lines)
 		}
+	}
+
+	/** Runs the change unless the account signed in or out since. Returns whether it ran. */
+	private fun ifCurrent(began: Int, change: () -> Unit): Boolean = synchronized(lock) {
+		if(epoch != began)
+			return@synchronized false
+		change()
+		true
 	}
 
 	/** Runs a call with a log file, and keeps the log as a session log only if the call failed */

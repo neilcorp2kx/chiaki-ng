@@ -12,10 +12,11 @@
             android:name=".stream.PsnTlsTestActivity"
             android:exported="true"
             android:theme="@style/Theme.AppCompat.NoActionBar"/>
-        <!-- Debug builds only: the looks' screens with sample consoles -->
+        <!-- Debug builds only: the looks' screens with sample consoles. Only adb may start it: some change what is stored. -->
         <activity
             android:name=".looks.ThemePreviewActivity"
             android:exported="true"
+            android:permission="android.permission.DUMP"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"/>
     </application>
 </manifest>
