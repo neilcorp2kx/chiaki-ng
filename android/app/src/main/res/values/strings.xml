@@ -55,6 +55,9 @@
     <string name="regist_psn_online_id_invalid">Please enter a valid PSN ID</string>
     <string name="action_psn_login">Sign in with PSN</string>
     <string name="title_psn_login">Sign in to PSN</string>
+    <string name="cloud_check_title">Cloud streaming check (experimental)</string>
+    <string name="cloud_check_summary">Sign in to PSN to see which games your account can stream without a console. This sign-in is not saved.</string>
+    <string name="cloud_check_error_no_token">The sign-in page did not leave the token cloud streaming needs.</string>
     <string name="psn_login_error_title">PSN sign-in failed</string>
     <string name="psn_login_error_no_code">The sign-in did not return an authorization code.</string>
     <string name="psn_login_success">Account ID filled in from PSN</string>

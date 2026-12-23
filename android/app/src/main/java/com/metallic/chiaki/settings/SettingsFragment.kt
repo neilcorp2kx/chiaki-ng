@@ -15,6 +15,7 @@ import androidx.preference.*
 import com.metallic.chiaki.R
 import com.metallic.chiaki.common.Preferences
 import com.metallic.chiaki.common.PsnAccount
+import com.metallic.chiaki.lib.isCoreEngineAvailable
 import com.metallic.chiaki.regist.PsnLoginActivity
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.metallic.chiaki.common.exportAndShareAllSettings
@@ -348,6 +349,13 @@ class SettingsFragment: PreferenceFragmentCompat(), TitleFragment
 		})
 
 		preferenceScreen.findPreference<Preference>("psn_account")?.setOnPreferenceClickListener { psnAccountClicked(); true }
+		preferenceScreen.findPreference<Preference>("cloud_check")?.let {
+			it.isVisible = isCoreEngineAvailable
+			it.setOnPreferenceClickListener {
+				startActivity(Intent(context, PsnLoginActivity::class.java).putExtra(PsnLoginActivity.EXTRA_CLOUD_CHECK, true))
+				true
+			}
+		}
 		preferenceScreen.findPreference<Preference>("reset_controls")?.setOnPreferenceClickListener {
 			ControlsLayout.resetAll(context)
 			Toast.makeText(context, R.string.settings_reset_controls_done, Toast.LENGTH_SHORT).show()

@@ -4,6 +4,7 @@ import android.os.Parcelable
 import android.util.Log
 import android.view.Surface
 import kotlinx.parcelize.Parcelize
+import java.util.UUID
 import java.lang.Exception
 import java.net.InetSocketAddress
 import kotlin.math.abs
@@ -182,11 +183,23 @@ internal class CoreNative
 		@JvmStatic external fun setLoginPin(ptr: Long, pin: String)
 		@JvmStatic external fun stats(ptr: Long): DoubleArray
 		@JvmStatic external fun logInfo(message: String)
+		@JvmStatic external fun cloudCheck(npsso: String, correlationId: String, caFile: String, logFile: String): ByteArray
 	}
 }
 
 /** Whether ConnectInfo.core can be used on this device */
 val isCoreEngineAvailable get() = CoreNative.isAvailable
+
+/**
+ * What the account of this sign-in can stream from PlayStation's cloud, as text to show.
+ * The NPSSO gives access to the whole account: it is only used for this call and never stored.
+ * Blocks for the network. Only if isCoreEngineAvailable.
+ */
+fun cloudCheck(npsso: String, caFile: String, logFile: String): String
+{
+	check(CoreNative.isAvailable) // loads the library
+	return CoreNative.cloudCheck(npsso, UUID.randomUUID().toString(), caFile, logFile).toString(Charsets.UTF_8)
+}
 
 class ErrorCode(val value: Int)
 {

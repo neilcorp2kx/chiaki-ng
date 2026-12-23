@@ -7,6 +7,7 @@ set(CORE_DIR "" CACHE PATH "chiaki-ng-core checkout")
 set(OBOE_DIR "" CACHE PATH "oboe checkout")
 set(LIBCHIAKING_CRYPTO_OPENSSL ON CACHE BOOL "" FORCE)
 set(LIBCHIAKING_CURL ON CACHE BOOL "" FORCE)
+set(LIBCHIAKING_CLOUD ON CACHE BOOL "" FORCE)
 set(LIBCHIAKING_KAKUSAN OFF CACHE BOOL "" FORCE)
 
 # FindCURL's target for the static libcurl does not name what it needs.
@@ -18,7 +19,7 @@ set_target_properties(CURL::libcurl PROPERTIES IMPORTED_GLOBAL ON)
 add_subdirectory("${CORE_DIR}" core EXCLUDE_FROM_ALL)
 add_subdirectory("${OBOE_DIR}" oboe EXCLUDE_FROM_ALL)
 
-add_library(chiaki-core-jni SHARED src/session.cpp src/video.cpp src/audio.cpp src/log.cpp)
+add_library(chiaki-core-jni SHARED src/session.cpp src/cloud.cpp src/video.cpp src/audio.cpp src/log.cpp)
 option(CORE_DEMO "Test builds: play a clip when the host is demo:<file>" OFF)
 if(CORE_DEMO)
 	target_sources(chiaki-core-jni PRIVATE src/demo.cpp)

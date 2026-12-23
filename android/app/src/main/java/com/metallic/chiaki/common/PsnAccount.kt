@@ -160,8 +160,9 @@ class PsnAccount private constructor(private val context: Context)
 	/**
 	 * libcurl in chiaki-lib has no default trust store on Android. Build a PEM bundle
 	 * from the system CA certificates (the hashed files are PEM) and pass it to the library.
+	 * Returns its path.
 	 */
-	fun ensureCaBundle()
+	fun ensureCaBundle(): String
 	{
 		val bundle = File(context.noBackupFilesDir, CA_FILE_NAME)
 		synchronized(this) {
@@ -187,6 +188,7 @@ class PsnAccount private constructor(private val context: Context)
 			}
 			setPsnCaInfo(bundle.absolutePath)
 		}
+		return bundle.absolutePath
 	}
 
 	private fun expiresAt(token: JSONObject) = System.currentTimeMillis() + token.optLong("expires_in", 3600) * 1000

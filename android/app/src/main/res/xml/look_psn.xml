@@ -5,6 +5,10 @@
         app:key="psn_account"
         app:title="@string/settings_category_psn"
         app:summary="@string/preferences_psn_account_signed_out" />
+    <Preference
+        app:key="cloud_check"
+        app:title="@string/cloud_check_title"
+        app:summary="@string/cloud_check_summary" />
 
     <PreferenceCategory
         app:key="psn_consoles"

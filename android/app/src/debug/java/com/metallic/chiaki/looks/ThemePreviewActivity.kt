@@ -2,6 +2,9 @@
 
 package com.metallic.chiaki.looks
 
+import com.metallic.chiaki.common.LogManager
+import com.metallic.chiaki.common.PsnAccount
+import com.metallic.chiaki.lib.cloudCheck
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -58,6 +61,17 @@ class ThemePreviewActivity: AppCompatActivity()
 		val style = AppStyle.fromValue(intent.getStringExtra("look") ?: AppStyle.CONSOLE_HOME.value)
 			.let { if(it.isClassic) AppStyle.CONSOLE_HOME else it }
 		val screen = intent.getStringExtra("screen") ?: "home"
+		if(screen == "cloudcheck")
+		{
+			// The cloud check with a made-up token, which PSN refuses. The report goes to logcat.
+			super.onCreate(savedInstanceState)
+			val context = applicationContext
+			kotlin.concurrent.thread {
+				Log.i("CloudCheck", cloudCheck("made-up-token", PsnAccount.get(context).ensureCaBundle(), LogManager(context).createNewFile().file.absolutePath))
+			}
+			finish()
+			return
+		}
 		if(screen == "keystest")
 		{
 			super.onCreate(savedInstanceState)

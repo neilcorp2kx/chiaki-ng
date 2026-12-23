@@ -25,6 +25,12 @@
             app:summary="@string/preferences_psn_account_signed_out"
             app:icon="@drawable/ic_psn_id"/>
 
+        <Preference
+            app:key="cloud_check"
+            app:title="@string/cloud_check_title"
+            app:summary="@string/cloud_check_summary"
+            app:icon="@drawable/ic_psn_id"/>
+
         <SwitchPreference
             app:key="@string/preferences_swap_cross_moon_key"
             app:title="@string/preferences_swap_cross_moon_title"

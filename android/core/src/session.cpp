@@ -5,6 +5,7 @@
 #include "demo.hpp"
 #endif
 #include "log.hpp"
+#include "no_datacenters.hpp"
 #include "video.hpp"
 
 #include <libchiaking/chiaki_ng.hpp>
@@ -187,21 +188,6 @@ private:
 	std::array<uint32_t, 2> max_{};
 	int packets_ = 0;
 	bool rumbling_ = false;
-};
-
-class NoDatacenters final : public play::DatacenterStore
-{
-public:
-	auto load(libchiaking::catalog::ServiceGeneration)
-		-> libchiaking::Expected<std::vector<play::DatacenterMeasurement>, Error> override
-	{
-		return std::vector<play::DatacenterMeasurement>{};
-	}
-	auto save(libchiaking::catalog::ServiceGeneration, std::span<const play::DatacenterMeasurement>)
-		-> libchiaking::Expected<void, Error> override
-	{
-		return {};
-	}
 };
 
 // Values of ChiakiQuitReason, which the app's QuitReason uses

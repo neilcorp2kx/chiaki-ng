@@ -25,12 +25,18 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.ProgressBar
 import android.view.Gravity
+import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.metallic.chiaki.R
+import com.metallic.chiaki.common.LogManager
 import com.metallic.chiaki.common.PsnAccount
+import com.metallic.chiaki.lib.cloudCheck
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
 
 /**
  * Signs in to PSN in a WebView and returns the PSN Account ID (8 bytes, base64),
@@ -42,6 +48,11 @@ class PsnLoginActivity: AppCompatActivity()
 	companion object
 	{
 		const val EXTRA_ACCOUNT_ID = "psn_account_id"
+		/** Show what the account can stream from the cloud instead of signing the app in. Nothing is stored. */
+		const val EXTRA_CLOUD_CHECK = "cloud_check"
+
+		// Where the sign-in page keeps the NPSSO, the token all other PSN sign-ins come from
+		private const val NPSSO_URL = "https://ca.account.sony.com/api/v1/ssocookie"
 
 		private const val TAG = "PsnLogin"
 
@@ -140,6 +151,12 @@ class PsnLoginActivity: AppCompatActivity()
 			return true
 		}
 
+		if(intent.getBooleanExtra(EXTRA_CLOUD_CHECK, false))
+		{
+			checkCloud()
+			return true
+		}
+
 		lifecycleScope.launch {
 			try
 			{
@@ -156,12 +173,42 @@ class PsnLoginActivity: AppCompatActivity()
 		return true
 	}
 
-	private fun showError(message: String)
+	private fun checkCloud()
+	{
+		val npsso = CookieManager.getInstance().getCookie(NPSSO_URL)
+			?.split(';')?.map { it.trim() }?.firstOrNull { it.startsWith("npsso=") }?.removePrefix("npsso=")
+		clearWebSession()
+		if(npsso.isNullOrEmpty())
+		{
+			showError(getString(R.string.cloud_check_error_no_token))
+			return
+		}
+		val context = applicationContext
+		lifecycleScope.launch {
+			val report = try
+			{
+				withContext(Dispatchers.IO) {
+					cloudCheck(npsso, PsnAccount.get(context).ensureCaBundle(), LogManager(context).createNewFile().file.absolutePath)
+				}
+			}
+			catch(e: IOException)
+			{
+				Log.e(TAG, "Cloud check failed", e)
+				e.message ?: e.toString()
+			}
+			progressBar.visibility = View.GONE
+			showMessage(R.string.cloud_check_title, report)
+		}
+	}
+
+	private fun showError(message: String) = showMessage(R.string.psn_login_error_title, message)
+
+	private fun showMessage(@StringRes title: Int, message: String)
 	{
 		if(isFinishing)
 			return
 		MaterialAlertDialogBuilder(this)
-			.setTitle(R.string.psn_login_error_title)
+			.setTitle(title)
 			.setMessage(message)
 			.setPositiveButton(android.R.string.ok) { _, _ -> finish() }
 			.setOnCancelListener { finish() }
