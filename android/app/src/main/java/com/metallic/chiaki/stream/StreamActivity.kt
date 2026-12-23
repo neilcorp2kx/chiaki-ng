@@ -54,12 +54,13 @@ import com.metallic.chiaki.touchcontrols.TouchpadOnlyFragment
 import com.metallic.chiaki.touchcontrols.ControlsEditorView
 import com.metallic.chiaki.touchcontrols.ControlsLayout
 import android.widget.CompoundButton
-import androidx.core.view.children
 import com.google.android.material.button.MaterialButtonToggleGroup
 import com.metallic.chiaki.databinding.StreamOverlayCardsBinding
 import com.metallic.chiaki.looks.AppStyle
 import com.metallic.chiaki.looks.ConnectProgress
 import com.metallic.chiaki.looks.LastPictures
+import com.metallic.chiaki.looks.StreamMenuSheet
+import com.metallic.chiaki.looks.animationsEnabled
 import com.metallic.chiaki.looks.ConnectScreen
 import com.metallic.chiaki.looks.StreamLook
 import com.metallic.chiaki.looks.applyAppStyle
@@ -80,9 +81,14 @@ private class OverlayViews(
 	val onScreenControlsSwitch: CompoundButton,
 	val touchpadOnlySwitch: CompoundButton,
 	val microphoneSwitch: CompoundButton,
-	val displayModeToggle: MaterialButtonToggleGroup,
-	val cards: List<View>,
-	val arrangeButton: View? = null)
+	/** Classic and Status light; the sheet has its own */
+	val displayModeToggle: MaterialButtonToggleGroup?,
+	val arrangeButton: View? = null,
+	/** Console home */
+	val sheet: StreamMenuSheet? = null)
+{
+	val transformMode get() = sheet?.transformMode ?: TransformMode.fromButton(displayModeToggle?.checkedButtonId ?: View.NO_ID)
+}
 
 class StreamActivity : AppCompatActivity()
 {
@@ -199,7 +205,7 @@ class StreamActivity : AppCompatActivity()
 			showOverlay()
 		}
 
-		overlay.displayModeToggle.addOnButtonCheckedListener { _, _, _ ->
+		overlay.displayModeToggle?.addOnButtonCheckedListener { _, _, _ ->
 			adjustStreamViewAspect()
 			showOverlay()
 		}
@@ -300,16 +306,54 @@ class StreamActivity : AppCompatActivity()
 	{
 		if(appStyle.isClassic)
 			return OverlayViews(binding.overlay, binding.onScreenControlsSwitch, binding.touchpadOnlySwitch,
-				binding.microphoneSwitch, binding.displayModeToggle, emptyList())
-		// Same controls as cards in the band below the picture
+				binding.microphoneSwitch, binding.displayModeToggle)
 		val parent = binding.overlay.parent as ViewGroup
 		val index = parent.indexOfChild(binding.overlay)
 		parent.removeView(binding.overlay)
+		if(appStyle == AppStyle.CONSOLE_HOME)
+		{
+			val sheet = StreamMenuSheet(this, parent)
+			parent.addView(sheet.root, index)
+			sheet.onClose = { closeMenu() }
+			sheet.onTransformMode = { adjustStreamViewAspect() }
+			sheet.onTopChanged = {
+				menuTop = it
+				movePictureAbove(it)
+			}
+			// Another picture mode, or the screen folded or turned
+			binding.aspectRatioLayout.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+				if(top != oldTop || bottom != oldBottom)
+					movePictureAbove(menuTop)
+			}
+			sheet.binding.leaveButton.setOnClickListener { leaveStream() }
+			if(viewModel.session.connectInfo.core != null)
+			{
+				sheet.binding.microphoneTile.isEnabled = false
+				sheet.binding.microphoneTile.setText(R.string.stream_menu_microphone_core)
+			}
+			return OverlayViews(sheet.root, sheet.binding.touchButtonsTile, sheet.binding.touchpadTile,
+				sheet.binding.microphoneTile, null, sheet.binding.arrangeButton, sheet)
+		}
+		// Same controls as cards in the band below the picture
 		val cards = StreamOverlayCardsBinding.inflate(layoutInflater, parent, false)
 		parent.addView(cards.root, index)
 		cards.leaveButton.setOnClickListener { leaveStream() }
 		return OverlayViews(cards.root, cards.onScreenControlsSwitch, cards.touchpadOnlySwitch,
-			cards.microphoneSwitch, cards.displayModeToggle, cards.cardsLayout.children.toList(), cards.arrangeButton)
+			cards.microphoneSwitch, cards.displayModeToggle, cards.arrangeButton)
+	}
+
+	/** Top edge of the open menu sheet, null while it is closed */
+	private var menuTop: Int? = null
+
+	/** Moves the picture up out of the way of the open menu, as far as there is room above it */
+	private fun movePictureAbove(menuTop: Int?)
+	{
+		val picture = binding.aspectRatioLayout
+		val shift = if(menuTop == null) 0 else (picture.bottom - menuTop).coerceIn(0, picture.top.coerceAtLeast(0))
+		if(animationsEnabled())
+			picture.animate().translationY(-shift.toFloat()).setDuration(220).start()
+		else
+			picture.translationY = -shift.toFloat()
 	}
 
 	/** The connecting screen is up; it covers the touch controls */
@@ -530,6 +574,7 @@ class StreamActivity : AppCompatActivity()
 	}
 
 	private var filterStats: String? = null
+	private val quality by lazy { StreamQuality(viewModel.session.connectInfo.videoProfile.maxFPS) }
 	private var lastFramesRendered = -1L
 	private var lastStatsTimeMs = 0L
 
@@ -553,6 +598,10 @@ class StreamActivity : AppCompatActivity()
 				(stats.framesRendered - lastFramesRendered) * 1000.0 / (now - lastStatsTimeMs)
 			else
 				0.0
+			// The first round has nothing to compare the frames with
+			if(lastFramesRendered >= 0 && shownState == StreamStateConnected)
+				quality.add(StreamQuality.Sample(fps, stats.packetLoss, stats.rttMs))
+			overlay.sheet?.showQuality(quality)
 			lastFramesRendered = stats.framesRendered
 			lastStatsTimeMs = now
 			val profile = viewModel.session.connectInfo.videoProfile
@@ -712,10 +761,17 @@ class StreamActivity : AppCompatActivity()
 
 	private fun showOverlay()
 	{
-		if(!overlay.root.isVisible || overlay.root.alpha < 0.05f)
-		{
-			if(appStyle == AppStyle.CONSOLE_HOME)
-				StreamLook.animateCardsIn(overlay.cards)
+		overlay.sheet?.let {
+			// Only from the menu button: a swipe for the system bars must not bring up the sheet
+			if(menuOpen)
+			{
+				it.show()
+				it.showQuality(quality)
+				binding.filterStatsTextView.isVisible = false
+			}
+			uiVisibilityHandler.removeCallbacks(hideSystemUIRunnable)
+			uiVisibilityHandler.postDelayed(hideSystemUIRunnable, HIDE_UI_TIMEOUT_MS)
+			return
 		}
 		if(menuOpen)
 		{
@@ -738,6 +794,11 @@ class StreamActivity : AppCompatActivity()
 
 	private fun hideOverlay()
 	{
+		overlay.sheet?.let {
+			if(it.hide())
+				binding.filterStatsTextView.isVisible = Preferences(this).videoFilterStats
+			return
+		}
 		overlay.root.animate()
 			.alpha(0.0f)
 			.setListener(object: AnimatorListenerAdapter()
@@ -869,7 +930,12 @@ class StreamActivity : AppCompatActivity()
 			pictureKeeper?.start()
 		}
 		else
+		{
 			pictureKeeper?.stop()
+			quality.clear()
+			if(menuOpen && overlay.sheet != null)
+				closeMenu()
+		}
 		if(connectScreen != null)
 		{
 			showConnectScreen(state == StreamStateConnecting || state == StreamStateIdle || autoReconnect.active)
@@ -980,7 +1046,7 @@ class StreamActivity : AppCompatActivity()
 	private fun adjustTextureViewAspect(textureView: TextureView)
 	{
 		val trans = TextureViewTransform(viewModel.session.connectInfo.videoProfile, textureView)
-		val resolution = trans.resolutionFor(TransformMode.fromButton(overlay.displayModeToggle.checkedButtonId))
+		val resolution = trans.resolutionFor(overlay.transformMode)
 		Matrix().also {
 			textureView.getTransform(it)
 			it.setScale(resolution.width / trans.viewWidth, resolution.height / trans.viewHeight)
@@ -993,7 +1059,7 @@ class StreamActivity : AppCompatActivity()
 	{
 		val videoProfile = viewModel.session.connectInfo.videoProfile
 		binding.aspectRatioLayout.aspectRatio = videoProfile.width.toFloat() / videoProfile.height.toFloat()
-		binding.aspectRatioLayout.mode = TransformMode.fromButton(overlay.displayModeToggle.checkedButtonId)
+		binding.aspectRatioLayout.mode = overlay.transformMode
 	}
 
 	private fun adjustStreamViewAspect() = adjustSurfaceViewAspect()

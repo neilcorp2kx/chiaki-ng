@@ -8,7 +8,6 @@ import android.text.Spanned
 import android.text.style.StyleSpan
 import android.view.Gravity
 import android.view.View
-import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
@@ -83,24 +82,4 @@ object StreamLook
 	/** The connection struggles: packets lost, or the picture well below its frame rate */
 	fun struggling(packetLoss: Double, fps: Double, maxFps: Int) =
 		packetLoss > 0.02 || (fps > 0.0 && fps < maxFps * 0.7)
-
-	/** Console home: the cards rise into the band one after another */
-	fun animateCardsIn(cards: List<View>)
-	{
-		if(cards.isEmpty() || !cards[0].context.animationsEnabled())
-			return
-		val rise = 24 * cards[0].resources.displayMetrics.density
-		cards.forEachIndexed { i, card ->
-			card.animate().cancel()
-			card.translationY = rise
-			card.alpha = 0f
-			card.animate()
-				.translationY(0f)
-				.alpha(1f)
-				.setStartDelay(i * 60L)
-				.setDuration(260)
-				.setInterpolator(DecelerateInterpolator())
-				.start()
-		}
-	}
 }

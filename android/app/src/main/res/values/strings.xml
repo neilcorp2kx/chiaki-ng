@@ -363,6 +363,23 @@
     <!-- Stream menu button and arranging the on-screen controls -->
     <string name="stream_menu">Stream menu. Touch and hold to arrange the controls</string>
     <string name="stream_menu_close">Close the stream menu</string>
+    <string name="stream_menu_touch_buttons">Touch buttons</string>
+    <string name="stream_menu_microphone_core">No microphone yet</string>
+    <string name="stream_menu_picture_fit">Whole picture</string>
+    <string name="stream_menu_picture_fill">Fill the screen</string>
+    <string name="stream_menu_picture_stretch">Stretched</string>
+    <string name="stream_menu_arrange">Arrange buttons</string>
+    <string name="stream_menu_leave">Leave game</string>
+    <string name="stream_quality_measuring">Measuring</string>
+    <string name="stream_quality_smooth">Smooth</string>
+    <string name="stream_quality_delayed">Slow to respond</string>
+    <string name="stream_quality_choppy">Choppy</string>
+    <string name="stream_quality_numbers">%1$d fps, %2$d ms delay, %3$s</string>
+    <string name="stream_quality_numbers_no_delay">%1$d fps, %2$s</string>
+    <string name="stream_quality_nothing_lost">nothing lost</string>
+    <string name="stream_quality_lost">%.1f%% lost</string>
+    <string name="stream_quality_delay">Network delay over the last minute</string>
+    <string name="stream_quality_delay_highest">Network delay over the last minute, highest %d ms</string>
     <string name="stream_arrange_controls">Arrange controls</string>
     <string name="controls_arrange_hint">Drag a control to move it. Pinch, or use Smaller and Larger, to resize it.</string>
     <string name="controls_smaller">Smaller</string>

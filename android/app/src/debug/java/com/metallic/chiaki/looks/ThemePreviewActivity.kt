@@ -39,6 +39,7 @@ import com.metallic.chiaki.common.Preferences
 import com.metallic.chiaki.lib.ConnectInfo
 import com.metallic.chiaki.lib.CoreRegistration
 import com.metallic.chiaki.stream.StreamActivity
+import com.metallic.chiaki.stream.StreamQuality
 import com.metallic.chiaki.settings.SettingsActivity
 import com.metallic.chiaki.regist.RegistActivity
 import com.metallic.chiaki.manualconsole.EditManualConsoleActivity
@@ -234,12 +235,24 @@ class ThemePreviewActivity: AppCompatActivity()
 		StreamLook.styleStats(style, stats)
 		stats.text = StreamLook.formatStats(style, 1080, 60.0, 10.7, 0.0, 78.0, true, "GameSir-X5 Lite · 0 motor(s)", null,
 			getString(R.string.stream_stats_route_psn), getString(R.string.stream_stats_route_lan))
+		if(style == AppStyle.CONSOLE_HOME)
+		{
+			val sheet = StreamMenuSheet(this, root)
+			root.addView(sheet.root)
+			setContentView(root)
+			stats.visibility = View.GONE
+			sheet.binding.touchButtonsTile.isChecked = true
+			sheet.onTopChanged = { top -> picture.translationY = -(picture.bottom - (top ?: picture.bottom)).coerceIn(0, picture.top.coerceAtLeast(0)).toFloat() }
+			val quality = StreamQuality(60)
+			repeat(60) { quality.add(StreamQuality.Sample(if(intent.getBooleanExtra("struggling", false)) 38.0 else 59.0,
+				if(intent.getBooleanExtra("struggling", false)) 0.031 else 0.0, if(it == 24) 45.0 else 11.0 + it % 3)) }
+			sheet.show()
+			sheet.showQuality(quality)
+			return
+		}
 		val overlay = StreamOverlayCardsBinding.inflate(layoutInflater, root, false)
 		root.addView(overlay.root)
 		setContentView(root)
-		val cards = (0 until overlay.cardsLayout.childCount).map { overlay.cardsLayout.getChildAt(it) }
-		if(style == AppStyle.CONSOLE_HOME)
-			handler.postDelayed({ StreamLook.animateCardsIn(cards) }, 400)
 		edge.struggling = intent.getBooleanExtra("struggling", false)
 		overlay.root.visibility = View.VISIBLE
 	}
