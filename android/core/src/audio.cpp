@@ -7,7 +7,10 @@
 
 using namespace libchiaking;
 
-AudioPlayer::AudioPlayer() : thread_([this] { run(); }) {}
+AudioPlayer::AudioPlayer() : thread_([this, log = log_current()] {
+	const LogScope scope{log};
+	run();
+}) {}
 
 AudioPlayer::~AudioPlayer()
 {

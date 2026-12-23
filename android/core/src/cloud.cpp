@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
 // The app's cloud account: sign-in and the games it can stream. The streams are in session.cpp.
 #include "account.hpp"
+#include "jni_text.hpp"
 #include "log.hpp"
 
 #include <jni.h>
@@ -14,25 +15,6 @@
 
 namespace catalog = libchiaking::catalog;
 namespace users = libchiaking::users;
-
-static std::string string_from(JNIEnv *env, jstring text)
-{
-	const char *chars = text ? env->GetStringUTFChars(text, nullptr) : nullptr;
-	std::string result = chars ? chars : "";
-	if(chars)
-		env->ReleaseStringUTFChars(text, chars);
-	return result;
-}
-
-/// UTF-8 as bytes: NewStringUTF() aborts on text that is not modified UTF-8
-static jbyteArray bytes_of(JNIEnv *env, std::string_view text)
-{
-	const auto size = static_cast<jsize>(text.size());
-	jbyteArray result = env->NewByteArray(size);
-	if(result)
-		env->SetByteArrayRegion(result, 0, size, reinterpret_cast<const jbyte *>(text.data()));
-	return result;
-}
 
 /// One field of a line; names come from the store
 static std::string field(std::string text)

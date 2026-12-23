@@ -83,8 +83,14 @@ bool VideoDecoder::open_locked(ANativeWindow *window)
 				queue_.push_back(header_);
 			running_ = true;
 		}
-		input_thread_ = std::thread([this] { input_loop(); });
-		output_thread_ = std::thread([this] { output_loop(); });
+		input_thread_ = std::thread([this, log = log_current()] {
+			const LogScope scope{log};
+			input_loop();
+		});
+		output_thread_ = std::thread([this, log = log_current()] {
+			const LogScope scope{log};
+			output_loop();
+		});
 		return true;
 	}
 	log_line('E', "video: no %s decoder", mime);

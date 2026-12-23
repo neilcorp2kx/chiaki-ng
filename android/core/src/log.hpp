@@ -5,8 +5,21 @@
 
 /// Session log: the app's log file and logcat (tag ChiakiCore). Returns the number to close it with.
 int log_open(const char *path, bool verbose);
-/// Does nothing when another log was opened since.
 void log_close(int number);
+/// The log this thread writes to: that of its LogScope, or else the one opened last
+int log_current();
+/// Until it goes, the thread writes to this log. A session may still be closing when the next one has opened its own.
+class LogScope
+{
+public:
+	explicit LogScope(int number);
+	~LogScope();
+	LogScope(const LogScope &) = delete;
+	LogScope &operator=(const LogScope &) = delete;
+
+private:
+	const int previous_;
+};
 /// level: E, W, I, V or D as in the app's logs
 [[gnu::format(printf, 2, 3)]] void log_line(char level, const char *format, ...);
 /// Writes what the core has logged since the last call.

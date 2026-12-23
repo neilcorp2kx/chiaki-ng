@@ -7,6 +7,7 @@
 #ifdef CORE_DEMO
 #include "demo.hpp"
 #endif
+#include "jni_text.hpp"
 #include "log.hpp"
 #include "microphone.hpp"
 #include "no_datacenters.hpp"
@@ -62,17 +63,6 @@ static JNIEnv *jni_env()
 	return env;
 }
 
-static std::string string_from(JNIEnv *env, jstring text)
-{
-	if(!text)
-		return {};
-	const char *chars = env->GetStringUTFChars(text, nullptr);
-	std::string result = chars ? chars : "";
-	if(chars)
-		env->ReleaseStringUTFChars(text, chars);
-	return result;
-}
-
 template <size_t N>
 static std::optional<std::array<std::byte, N>> bytes_from(JNIEnv *env, jbyteArray array)
 {
@@ -89,14 +79,12 @@ static jstring java_string(JNIEnv *env, std::string_view text)
 {
 	if(text.empty())
 		return nullptr;
-	const auto size = static_cast<jsize>(text.size());
 	jstring result = nullptr;
 	jclass cls = env->FindClass("java/lang/String");
-	jbyteArray bytes = env->NewByteArray(size);
+	jbyteArray bytes = bytes_of(env, text);
 	jstring charset = env->NewStringUTF("UTF-8");
 	if(cls && bytes && charset)
 	{
-		env->SetByteArrayRegion(bytes, 0, size, reinterpret_cast<const jbyte *>(text.data()));
 		const jmethodID constructor = env->GetMethodID(cls, "<init>", "([BLjava/lang/String;)V");
 		result = static_cast<jstring>(env->NewObject(cls, constructor, bytes, charset));
 	}
@@ -455,8 +443,8 @@ public:
 	}
 
 	bool ready() const { return ready_; }
-	/// Number of the log the session writes to
-	int log = 0;
+	/// The log the session writes to: the one opened just before it was created
+	const int log = log_current();
 
 	bool start()
 	{
@@ -465,7 +453,10 @@ public:
 		if(internet_)
 		{
 			// Asks PSN for the console first
-			starter_ = std::thread([this] { start_over_internet(); });
+			starter_ = std::thread([this] {
+				const LogScope scope{log};
+				start_over_internet();
+			});
 			return true;
 		}
 		if(account_)
@@ -685,6 +676,7 @@ private:
 	void start_log_thread()
 	{
 		log_thread_ = std::thread([this] {
+			const LogScope scope{log};
 			auto &platform = account_ ? account_->stock() : stock_;
 			while(!log_stop_)
 			{
@@ -777,6 +769,7 @@ private:
 	void on_login_pin_needed(bool incorrect) override { java_.login_pin(incorrect); }
 	void on_ended(const play::Outcome &outcome) override
 	{
+		const LogScope scope{log};
 		std::string detail;
 		if(outcome.quit())
 			detail = outcome.quit()->text();
@@ -784,6 +777,9 @@ private:
 			detail = outcome.reason()->detail();
 		if(const auto *refused = outcome.launch_refused())
 			detail = refusal_text(*refused);
+		// StreamSession tries once more after this one, with the words of chiaki-jni.c
+		if(internet_ && outcome.reason() && outcome.reason()->step() == play::EndReason::Step::account_session_start)
+			detail = "PSN connection failed while starting the session on the console" + (detail.empty() ? "" : ": " + detail);
 		log_line('I', "session: ended (ending %d, cause %d) %s", static_cast<int>(outcome.ending()),
 			outcome.cause() ? static_cast<int>(*outcome.cause()) : -1, detail.c_str());
 		java_.quit(quit_reason(outcome), detail);
@@ -896,7 +892,6 @@ JNIEXPORT jlong JNICALL JNI_FCN(create)(JNIEnv *env, jclass, jobject java_sessio
 		log_close(log);
 		return 0;
 	}
-	session->log = log;
 	log_line('I', "session: chiaki-ng-core engine, %dp%d %d kbit/s codec %d", height, fps, bitrate, codec);
 	return reinterpret_cast<jlong>(session.release());
 }
@@ -943,7 +938,6 @@ JNIEXPORT jlong JNICALL JNI_FCN(createPsn)(JNIEnv *env, jclass, jobject java_ses
 		log_close(log);
 		return 0;
 	}
-	session->log = log;
 	log_line('I', "session: chiaki-ng-core engine, over PSN, %dp%d %d kbit/s codec %d", height, fps, bitrate, codec);
 	return reinterpret_cast<jlong>(session.release());
 }
@@ -969,7 +963,6 @@ JNIEXPORT jlong JNICALL JNI_FCN(createCloud)(JNIEnv *env, jclass, jobject java_s
 	preferences.reconnect_after_drop = true;
 	auto session = std::make_unique<CoreSession>(env, java_session,
 		CloudRequest{std::move(account), *title, preferences, haptics_percent});
-	session->log = log;
 	log_line('I', "session: chiaki-ng-core engine, cloud, %dp%d %d kbit/s codec %d", height, fps, bitrate, codec);
 	return reinterpret_cast<jlong>(session.release());
 }
@@ -977,6 +970,7 @@ JNIEXPORT jlong JNICALL JNI_FCN(createCloud)(JNIEnv *env, jclass, jobject java_s
 JNIEXPORT void JNICALL JNI_FCN(free)(JNIEnv *, jclass, jlong ptr)
 {
 	const int log = self(ptr)->log;
+	const LogScope scope{log};
 	delete self(ptr);
 	log_close(log);
 }

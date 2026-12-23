@@ -9,32 +9,46 @@
 #include <cstdarg>
 #include <cstdio>
 #include <ctime>
+#include <map>
 #include <mutex>
 
+struct Log
+{
+	std::FILE *file;
+	bool verbose;
+};
+
 static std::mutex mutex;
-static std::FILE *file = nullptr;
-static bool log_verbose = false;
-static int log_number = 0;
+static std::map<int, Log> logs;
+static int last_number = 0;
+static thread_local int thread_number = 0;
 
 int log_open(const char *path, bool verbose)
 {
 	const std::lock_guard lock(mutex);
-	if(file)
-		std::fclose(file);
-	file = path ? std::fopen(path, "w") : nullptr;
-	log_verbose = verbose;
-	return ++log_number;
+	logs[++last_number] = {path ? std::fopen(path, "w") : nullptr, verbose};
+	return last_number;
 }
 
 void log_close(int number)
 {
 	const std::lock_guard lock(mutex);
-	if(number != log_number || !file)
+	const auto log = logs.find(number);
+	if(log == logs.end())
 		return;
-	std::fclose(file);
-	file = nullptr;
-	log_verbose = false;
+	if(log->second.file)
+		std::fclose(log->second.file);
+	logs.erase(log);
 }
+
+int log_current()
+{
+	const std::lock_guard lock(mutex);
+	return thread_number ? thread_number : logs.empty() ? 0 : logs.rbegin()->first;
+}
+
+LogScope::LogScope(int number) : previous_(thread_number) { thread_number = number; }
+LogScope::~LogScope() { thread_number = previous_; }
 
 void log_line(char level, const char *format, ...)
 {
@@ -44,8 +58,11 @@ void log_line(char level, const char *format, ...)
 	std::vsnprintf(text, sizeof(text), format, args);
 	va_end(args);
 
+	const int number = log_current();
 	const std::lock_guard lock(mutex);
-	if((level == 'V' || level == 'D') && !log_verbose)
+	const auto log = logs.find(number);
+	std::FILE *file = log == logs.end() ? nullptr : log->second.file;
+	if((level == 'V' || level == 'D') && (log == logs.end() || !log->second.verbose))
 		return;
 	const int priority = level == 'E' ? ANDROID_LOG_ERROR : level == 'W' ? ANDROID_LOG_WARN
 		: level == 'I' ? ANDROID_LOG_INFO : ANDROID_LOG_DEBUG;

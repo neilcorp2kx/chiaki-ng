@@ -66,7 +66,8 @@ bool MicrophoneInput::start(play::Session &session)
 	}
 	microphone_ = &microphone;
 	stop_ = false;
-	thread_ = std::thread([this, stream = std::move(stream), encoder = std::move(encoder.value())]() mutable {
+	thread_ = std::thread([this, log = log_current(), stream = std::move(stream), encoder = std::move(encoder.value())]() mutable {
+		const LogScope scope{log};
 		run(std::move(stream), std::move(encoder));
 	});
 	log_line('I', "microphone: on");
