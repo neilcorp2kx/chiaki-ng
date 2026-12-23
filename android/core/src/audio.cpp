@@ -3,6 +3,7 @@
 #include "log.hpp"
 
 #include <algorithm>
+#include <bit>
 
 using namespace libchiaking;
 
@@ -27,7 +28,11 @@ void AudioPlayer::push(const media::AudioUnit &unit)
 	{
 		const std::lock_guard lock(mutex_);
 		if(queue_.size() >= max_queued)
-			queue_.pop_front();
+		{
+			// Never lose a format: the samples after it could not be decoded.
+			const auto oldest = std::ranges::find(queue_, media::AudioUnit::Kind::samples, &media::AudioUnit::kind);
+			queue_.erase(oldest == queue_.end() ? queue_.begin() : oldest);
+		}
 		queue_.push_back(unit);
 	}
 	cond_.notify_one();
@@ -52,16 +57,22 @@ void AudioPlayer::run()
 
 void AudioPlayer::play(const media::AudioUnit &unit)
 {
-	if(!decoder_ || unit.format != format_ || unit.raw_pcm != raw_pcm_)
+	if(unit.kind == media::AudioUnit::Kind::format)
 	{
-		if(!open(unit.format, unit.raw_pcm))
-			return;
+		if(!decoder_ || unit.format != format_ || unit.raw_pcm != raw_pcm_)
+			open(unit.format, unit.raw_pcm);
+		return;
 	}
-	if(unit.kind != media::AudioUnit::Kind::samples)
+	if(!decoder_)
 		return;
 	auto pcm = unit.bytes.empty() ? decoder_->conceal() : decoder_->decode(unit.bytes);
 	if(!pcm)
+	{
+		const auto failures = decoder_->statistics().decode_failures;
+		if(std::has_single_bit(failures))
+			log_line('W', "audio: %llu packets not decoded, last one of %zu bytes", static_cast<unsigned long long>(failures), unit.bytes.size());
 		return;
+	}
 	if(output_ && output_->lost())
 	{
 		// The output goes away when the audio route changes (headphones, Bluetooth): open it again.

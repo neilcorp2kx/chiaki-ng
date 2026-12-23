@@ -25,6 +25,7 @@ public:
 	AudioPlayer(const AudioPlayer &) = delete;
 	AudioPlayer &operator=(const AudioPlayer &) = delete;
 
+	/// Only units of kind format say how the samples after them are encoded.
 	void push(const libchiaking::media::AudioUnit &unit);
 
 private:

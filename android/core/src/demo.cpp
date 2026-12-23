@@ -57,7 +57,7 @@ void Demo::run(const std::string &path)
 		facts.frame_index = static_cast<uint16_t>(tick);
 		link_.show(media::VideoFrame{std::move(facts)});
 		for(; sent_audio < tick * 100 / 60; sent_audio++)
-			link_.sound({.bytes = audio[sent_audio % audio.size()], .format = description.audio});
+			link_.sound({.bytes = audio[sent_audio % audio.size()]}); // like a console: no format, that is in the description
 		if(tick % 60 == 0)
 			link_.feed_back({.fact = controllers::Rumble{static_cast<uint8_t>(tick % 120 ? 0 : 200), 0}});
 		std::this_thread::sleep_until(start + std::chrono::microseconds((tick + 1) * 1'000'000 / 60));

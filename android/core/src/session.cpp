@@ -429,7 +429,10 @@ private:
 	}
 
 	// MediaSink, on the session's thread
-	void on_stream_description(const media::StreamDescription &) override {}
+	void on_stream_description(const media::StreamDescription &description) override
+	{
+		audio_.push({.kind = media::AudioUnit::Kind::format, .format = description.audio});
+	}
 	media::VideoResult on_video(const media::VideoUnit &unit) override
 	{
 		bool kept = true;
