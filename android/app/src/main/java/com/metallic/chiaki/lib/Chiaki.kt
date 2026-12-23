@@ -193,6 +193,7 @@ internal class CoreNative
 		@JvmStatic external fun setSurface(ptr: Long, surface: Surface?)
 		@JvmStatic external fun setController(ptr: Long, ints: IntArray, motion: FloatArray)
 		@JvmStatic external fun setLoginPin(ptr: Long, pin: String)
+		@JvmStatic external fun setMicrophone(ptr: Long, enabled: Boolean): Boolean
 		@JvmStatic external fun stats(ptr: Long): DoubleArray
 		@JvmStatic external fun logInfo(message: String)
 		@JvmStatic external fun createPsn(session: Session, logFile: String?, logVerbose: Boolean, token: String, tokenExpiresAtMs: Long,
@@ -637,7 +638,7 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean)
 	}
 
 	/** Unmutes (capture + send) or mutes the microphone. Needs RECORD_AUDIO. Returns false if capture failed. */
-	fun setMicrophone(enabled: Boolean) = !isCore && ChiakiNative.sessionSetMicrophone(nativePtr, enabled) // not on chiaki-ng-core yet
+	fun setMicrophone(enabled: Boolean) = if(isCore) CoreNative.setMicrophone(nativePtr, enabled) else ChiakiNative.sessionSetMicrophone(nativePtr, enabled)
 
 	/** Puts the console into rest mode */
 	fun gotoBed(): ErrorCode

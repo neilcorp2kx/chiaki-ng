@@ -121,7 +121,7 @@
     <string name="preferences_remote_resolution_title">Resolution over PSN</string>
     <string name="preferences_remote_bitrate_title">Bitrate over PSN</string>
     <string name="preferences_core_engine_title">New streaming engine (experimental)</string>
-    <string name="preferences_core_engine_summary">Uses chiaki-ng 2.0 for streams at home and over PSN. No microphone yet.</string>
+    <string name="preferences_core_engine_summary">Uses chiaki-ng 2.0 for streams at home and over PSN.</string>
     <string name="preferences_log_verbose_title">Verbose Logging</string>
     <string name="preferences_log_verbose_summary">Warning: This logs a LOT! Don\'t enable for regular use.</string>
     <string name="preferences_resolution_title_360p">360p</string>
@@ -364,7 +364,6 @@
     <string name="stream_menu">Stream menu. Touch and hold to arrange the controls</string>
     <string name="stream_menu_close">Close the stream menu</string>
     <string name="stream_menu_touch_buttons">Touch buttons</string>
-    <string name="stream_menu_microphone_core">No microphone yet</string>
     <string name="stream_menu_picture_fit">Whole picture</string>
     <string name="stream_menu_picture_fill">Fill the screen</string>
     <string name="stream_menu_picture_stretch">Stretched</string>
@@ -376,10 +375,10 @@
     <string name="stream_quality_choppy">Choppy</string>
     <string name="stream_quality_numbers">%1$d fps, %2$d ms delay, %3$s</string>
     <string name="stream_quality_numbers_no_delay">%1$d fps, %2$s</string>
-    <string name="stream_quality_nothing_lost">nothing lost</string>
+    <string name="stream_quality_nothing_lost">nothing\u00A0lost</string>
     <string name="stream_quality_lost">%.1f%% lost</string>
-    <string name="stream_quality_delay">Network delay over the last minute</string>
-    <string name="stream_quality_delay_highest">Network delay over the last minute, highest %d ms</string>
+    <string name="stream_quality_delay">Delay over the last minute</string>
+    <string name="stream_quality_delay_highest">Delay over the last minute, highest %d\u00A0ms</string>
     <string name="stream_arrange_controls">Arrange controls</string>
     <string name="controls_arrange_hint">Drag a control to move it. Pinch, or use Smaller and Larger, to resize it.</string>
     <string name="controls_smaller">Smaller</string>

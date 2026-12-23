@@ -326,11 +326,6 @@ class StreamActivity : AppCompatActivity()
 					movePictureAbove(menuTop)
 			}
 			sheet.binding.leaveButton.setOnClickListener { leaveStream() }
-			if(viewModel.session.connectInfo.core != null)
-			{
-				sheet.binding.microphoneTile.isEnabled = false
-				sheet.binding.microphoneTile.setText(R.string.stream_menu_microphone_core)
-			}
 			return OverlayViews(sheet.root, sheet.binding.touchButtonsTile, sheet.binding.touchpadTile,
 				sheet.binding.microphoneTile, null, sheet.binding.arrangeButton, sheet)
 		}
@@ -928,6 +923,9 @@ class StreamActivity : AppCompatActivity()
 		{
 			autoReconnect.onPlaying()
 			pictureKeeper?.start()
+			// After a reconnect the switch is still on, but the new session starts muted
+			if(overlay.microphoneSwitch.isChecked)
+				enableMicrophone()
 		}
 		else
 		{

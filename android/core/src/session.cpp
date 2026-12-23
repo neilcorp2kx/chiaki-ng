@@ -8,6 +8,7 @@
 #include "demo.hpp"
 #endif
 #include "log.hpp"
+#include "microphone.hpp"
 #include "no_datacenters.hpp"
 #include "video.hpp"
 
@@ -444,6 +445,7 @@ public:
 	{
 		stop(play::Leave::disconnect);
 		join();
+		microphone_.stop(); // its thread uses the session
 		video_.set_window(nullptr); // its threads use live_
 		live_ = nullptr;
 		session_.reset();
@@ -528,6 +530,18 @@ public:
 			java_.login_pin(true); // not four digits: ask again
 		else if(auto *session = live_.load())
 			(void)session->login_pin().submit(std::move(*code));
+	}
+
+	/// From the thread that also deletes the session. False when it cannot be turned on.
+	bool set_microphone(bool on)
+	{
+		if(!on)
+		{
+			microphone_.stop();
+			return true;
+		}
+		auto *session = live_.load();
+		return session && microphone_.start(*session);
 	}
 
 	/// Mbit/s, packet loss 0..1, round trip in ms, frames rendered
@@ -797,6 +811,7 @@ private:
 	std::shared_ptr<libchiaking::users::PsUser> player_;
 	std::atomic<play::Session *> live_{nullptr};
 	AudioPlayer audio_;
+	MicrophoneInput microphone_;
 	VideoDecoder video_;
 	std::optional<play::ConnectStep> last_step_;
 	uint32_t last_attempt_ = 1;
@@ -1010,6 +1025,8 @@ JNIEXPORT void JNICALL JNI_FCN(setLoginPin)(JNIEnv *env, jclass, jlong ptr, jstr
 {
 	self(ptr)->set_login_pin(string_from(env, pin));
 }
+
+JNIEXPORT jboolean JNICALL JNI_FCN(setMicrophone)(JNIEnv *, jclass, jlong ptr, jboolean on) { return self(ptr)->set_microphone(on); }
 
 JNIEXPORT jdoubleArray JNICALL JNI_FCN(stats)(JNIEnv *env, jclass, jlong ptr)
 {
