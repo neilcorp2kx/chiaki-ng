@@ -191,17 +191,34 @@ void VideoDecoder::input_loop()
 void VideoDecoder::output_loop()
 {
 	int errors = 0;
+	uint64_t shown = 0, skipped = 0;
 	while(running_)
 	{
 		AMediaCodecBufferInfo info;
-		const ssize_t index = AMediaCodec_dequeueOutputBuffer(codec_, &info, codec_wait_us);
+		ssize_t index = AMediaCodec_dequeueOutputBuffer(codec_, &info, codec_wait_us);
 		if(index >= 0)
 		{
 			errors = 0;
+			// When the screen is behind, several frames are ready: showing them all would only add delay
+			AMediaCodecBufferInfo newer;
+			for(ssize_t next; (next = AMediaCodec_dequeueOutputBuffer(codec_, &newer, 0)) >= 0;)
+			{
+				if(newer.size == 0)
+				{
+					AMediaCodec_releaseOutputBuffer(codec_, static_cast<size_t>(next), false);
+					continue;
+				}
+				AMediaCodec_releaseOutputBuffer(codec_, static_cast<size_t>(index), false);
+				if(info.size != 0)
+					++skipped;
+				index = next;
+				info = newer;
+			}
 			const bool show = info.size != 0;
 			AMediaCodec_releaseOutputBuffer(codec_, static_cast<size_t>(index), show);
 			if(show)
 			{
+				++shown;
 				++rendered_;
 				hooks_.presented();
 			}
@@ -217,4 +234,6 @@ void VideoDecoder::output_loop()
 			std::this_thread::sleep_for(std::chrono::milliseconds(10));
 		}
 	}
+	log_line('I', "video: %llu frames shown, %llu skipped for a newer one",
+		static_cast<unsigned long long>(shown), static_cast<unsigned long long>(skipped));
 }
