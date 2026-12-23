@@ -21,6 +21,7 @@ import com.metallic.chiaki.common.ext.putRevealExtra
 import com.metallic.chiaki.common.ext.viewModelFactory
 import com.metallic.chiaki.common.getDatabase
 import com.metallic.chiaki.databinding.FragmentSettingsRegisteredHostsBinding
+import com.metallic.chiaki.looks.LastPictures
 import com.metallic.chiaki.regist.RegistActivity
 
 class SettingsRegisteredHostsFragment: AppCompatDialogFragment(), TitleFragment
@@ -39,7 +40,12 @@ class SettingsRegisteredHostsFragment: AppCompatDialogFragment(), TitleFragment
 	override fun onViewCreated(view: View, savedInstanceState: Bundle?)
 	{
 		val context = requireContext()
-		viewModel = ViewModelProvider(this, viewModelFactory { SettingsRegisteredHostsViewModel(getDatabase(context)) })
+		viewModel = ViewModelProvider(this, viewModelFactory {
+			val app = context.applicationContext
+			SettingsRegisteredHostsViewModel(getDatabase(app)) { host ->
+				LastPictures.keyOf(host)?.let { LastPictures.delete(app, it) }
+			}
+		})
 			.get(SettingsRegisteredHostsViewModel::class.java)
 
 		val adapter = SettingsRegisteredHostsAdapter()

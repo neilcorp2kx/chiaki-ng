@@ -12,6 +12,7 @@ import com.metallic.chiaki.lib.ConnectVideoProfile
 import com.metallic.chiaki.lib.VideoFPSPreset
 import com.metallic.chiaki.lib.VideoResolutionPreset
 import com.metallic.chiaki.looks.AppStyle
+import com.metallic.chiaki.looks.LastPictures
 import com.metallic.chiaki.stream.VideoFilterSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,7 +20,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.max
 import kotlin.math.min
 
-class Preferences(context: Context)
+class Preferences(private val context: Context)
 {
 	enum class Resolution(val value: String, @StringRes val title: Int, val preset: VideoResolutionPreset)
 	{
@@ -249,6 +250,17 @@ class Preferences(context: Context)
 	var pictureInPicture
 		get() = sharedPreferences.getBoolean(pictureInPictureKey, true)
 		set(value) { sharedPreferences.edit().putBoolean(pictureInPictureKey, value).apply() }
+
+	val keepLastPictureKey get() = resources.getString(R.string.preferences_keep_last_picture_key)
+	/** The Console home look shows the last picture of the stream. Turning it off deletes the pictures. */
+	var keepLastPicture
+		get() = sharedPreferences.getBoolean(keepLastPictureKey, true)
+		set(value)
+		{
+			sharedPreferences.edit().putBoolean(keepLastPictureKey, value).apply()
+			if(!value)
+				LastPictures.deleteAll(context)
+		}
 
 	val leaveActionKey get() = resources.getString(R.string.preferences_leave_action_key)
 	var leaveAction

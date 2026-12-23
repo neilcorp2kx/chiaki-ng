@@ -5,4 +5,9 @@
         app:key="@string/preferences_app_style_key"
         app:title="@string/preferences_app_style_title"
         app:summary="@string/settings_look_summary" />
+    <SwitchPreference
+        app:key="@string/preferences_keep_last_picture_key"
+        app:title="@string/preferences_keep_last_picture_title"
+        app:summary="@string/preferences_keep_last_picture_summary"
+        app:defaultValue="true" />
 </PreferenceScreen>

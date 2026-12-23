@@ -10,7 +10,7 @@ import com.metallic.chiaki.common.RegisteredHost
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
-class SettingsRegisteredHostsViewModel(val database: AppDatabase): ViewModel()
+class SettingsRegisteredHostsViewModel(val database: AppDatabase, private val onDeleted: (RegisteredHost) -> Unit): ViewModel()
 {
 	val registeredHosts by lazy {
 		database.registeredHostDao().getAll().asLiveData()
@@ -21,6 +21,7 @@ class SettingsRegisteredHostsViewModel(val database: AppDatabase): ViewModel()
 		viewModelScope.launch(Dispatchers.IO) {
 			try {
 				database.registeredHostDao().delete(host)
+				onDeleted(host)
 			} catch(_: Exception) {}
 		}
 	}

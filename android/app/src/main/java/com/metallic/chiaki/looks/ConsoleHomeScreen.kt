@@ -3,22 +3,29 @@
 package com.metallic.chiaki.looks
 
 import android.app.Activity
+import android.graphics.Typeface
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.LinearLayout
 import androidx.core.content.ContextCompat
+import androidx.core.view.isInvisible
 import androidx.core.view.isVisible
 import com.metallic.chiaki.R
+import com.metallic.chiaki.common.DiscoveredDisplayHost
 import com.metallic.chiaki.common.DisplayHost
+import com.metallic.chiaki.common.Preferences
+import com.metallic.chiaki.common.PsnDisplayHost
 import com.metallic.chiaki.databinding.HomeConsoleHomeBinding
 
 /**
- * Console home consoles screen: a home row of console tiles. The chosen tile grows and the
- * screen below it shows that console. Choosing is by focus (D-pad) or by a first tap;
- * a second tap, or A, plays.
+ * Console home consoles screen: the last picture of the chosen console's stream fills the
+ * screen, with its name and Play over it and a chip for every console. Choosing is by focus (D-pad)
+ * or by a first tap; a second tap, or A, plays.
  */
 class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(activity, actions)
 {
@@ -27,14 +34,14 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 	override val contentView: View get() = binding.contentScrollView
 
 	private var items: List<Pair<DisplayHost, ConsoleStatus>> = emptyList()
-	private val tiles = mutableListOf<ConsoleTileView>()
-	private val addTile = ConsoleTileView(activity).also {
+	private val tiles = mutableListOf<ConsoleChipView>()
+	private val addTile = ConsoleChipView(activity).also {
 		it.glyph = ContextCompat.getDrawable(activity, R.drawable.ic_look_add)?.mutate()?.apply { setTint(ContextCompat.getColor(activity, R.color.ch_lumen)) }
 		it.contentDescription = activity.getString(R.string.home_add_tile)
 	}
 	/** Games from the cloud, between the consoles and the add tile */
 	private val cloudTile = actions.openCloud?.let {
-		ConsoleTileView(activity).also { tile ->
+		ConsoleChipView(activity).also { tile ->
 			tile.glyph = ContextCompat.getDrawable(activity, R.drawable.ic_look_cloud)
 			tile.contentDescription = activity.getString(R.string.cloud_title)
 		}
@@ -55,23 +62,140 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 		binding.secondaryButton.setOnClickListener {
 			if(items.getOrNull(chosenIndex) == null && !cloudChosen) actions.openSettings() else actions.openStreamSettings()
 		}
-		binding.root.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
-			val narrow = v.width / v.resources.displayMetrics.density < 600f
-			val size = if(narrow) 40f else 54f
-			if(binding.heroNameTextView.textSize != size * v.resources.displayMetrics.scaledDensity)
-				v.post { binding.heroNameTextView.textSize = size }
-			binding.clock.isVisible = !narrow
-		}
 		extraTiles.forEachIndexed { i, tile ->
 			setupTile(tile) { items.size + i }
 			binding.tilesLayout.addView(tile)
 		}
+		arrange(wide = false, column = false)
+		binding.root.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+			v.post { arrangeForSize() }
+			placePicture()
+		}
+		binding.bottomLayout.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placePicture() }
+		binding.contentScrollView.setOnScrollChangeListener { _, _, _, _, _ -> placePicture() }
 		show()
 	}
 
+	private var wide = false
+	private var column = false
+
+	private fun arrangeForSize()
+	{
+		if(binding.root.width == 0)
+			return
+		val wide = binding.root.width >= dp(600)
+		val room = binding.contentScrollView.run { height - paddingTop - paddingBottom } - dp(64 + 24 + 22)
+		val column = wide && (tiles.size + extraTiles.size) * (addTile.size + dp(8)) <= room
+		if(wide != this.wide || column != this.column)
+			arrange(wide, column)
+	}
+
+	/**
+	 * Narrow: the consoles in a row below Play. Wide: at the right, with Play at the left, in a
+	 * column if all of them fit, so that Play never moves off the screen.
+	 */
+	private fun arrange(wide: Boolean, column: Boolean)
+	{
+		this.wide = wide
+		this.column = column
+		val match = LinearLayout.LayoutParams.MATCH_PARENT
+		val wrap = LinearLayout.LayoutParams.WRAP_CONTENT
+		binding.bottomLayout.orientation = if(wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+		binding.bottomLayout.gravity = Gravity.BOTTOM
+		binding.heroLayout.layoutParams = if(wide && !column)
+			LinearLayout.LayoutParams(dp(330), wrap).apply { marginEnd = dp(24) }
+		else if(wide)
+			LinearLayout.LayoutParams(0, wrap, 1f).apply { marginEnd = dp(32) }
+		else
+			LinearLayout.LayoutParams(match, wrap).apply { bottomMargin = dp(22) }
+		binding.actionsLayout.layoutParams = binding.actionsLayout.layoutParams.apply { width = if(column) dp(360) else match }
+		// The row scrolls out to the edges of the screen
+		val edge = if(column) 0 else dp(24)
+		val startEdge = if(wide) 0 else edge
+		binding.tilesScrollView.layoutParams = when
+		{
+			column -> LinearLayout.LayoutParams(dp(220), wrap)
+			wide -> LinearLayout.LayoutParams(0, wrap, 1f)
+			else -> LinearLayout.LayoutParams(match, wrap)
+		}.apply {
+			marginStart = -startEdge
+			marginEnd = -edge
+		}
+		binding.tilesScrollView.setPadding(startEdge, 0, edge, 0)
+		// Beside Play the row must not scroll over it
+		binding.tilesScrollView.clipToPadding = wide && !column
+		binding.tilesLayout.orientation = if(column) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+		binding.heroNameTextView.textSize = if(column) 68f else 48f
+		layoutTiles()
+	}
+
+	private fun dp(value: Int) = (value * activity.resources.displayMetrics.density).toInt()
+
+	private fun layoutTiles()
+	{
+		val all = tiles + extraTiles
+		all.forEachIndexed { i, tile ->
+			val console = i < tiles.size
+			val fill = LinearLayout.LayoutParams.MATCH_PARENT
+			tile.layoutParams = when
+			{
+				column -> LinearLayout.LayoutParams(if(console) fill else tile.size, tile.size)
+				console -> LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, tile.size, 1f)
+				else -> LinearLayout.LayoutParams(tile.size, tile.size)
+			}.apply {
+				if(i > 0 && column)
+					topMargin = dp(8)
+				else if(i > 0)
+					marginStart = dp(8)
+			}
+		}
+	}
+
+	/** On a narrow screen the picture ends behind the name; on a wide one it fills the screen. */
+	private fun placePicture()
+	{
+		val top = binding.contentScrollView.top + binding.contentScrollView.paddingTop + binding.contentLayout.top +
+			binding.bottomLayout.top + binding.heroLayout.top - binding.contentScrollView.scrollY
+		binding.pictureView.textTop = top
+		binding.pictureView.pictureBottom = if(wide) 0 else top + dp(56)
+	}
+
+	/** Which picture is shown, and the state of LastPictures it was loaded in */
+	private var pictureShown: Pair<String?, Int?>? = null
+	private var picture: LastPicture? = null
+
+	private fun showPicture(key: String?)
+	{
+		val wanted = key to LastPictures.changes.value
+		if(wanted == pictureShown)
+			return
+		val sameConsole = key == pictureShown?.first
+		pictureShown = wanted
+		if(key == null)
+			return setPicture(null)
+		if(!sameConsole)
+			picture = null
+		LastPictures.load(activity, key) {
+			if(pictureShown == wanted)
+			{
+				setPicture(it)
+				show()
+			}
+		}
+	}
+
+	private fun setPicture(picture: LastPicture?)
+	{
+		this.picture = picture
+		binding.pictureView.setPicture(picture?.bitmap)
+		binding.ambientView.isVisible = picture == null
+	}
+
+	override fun refresh() = show()
+
 	private val cloudChosen get() = cloudTile != null && chosenIndex == items.size
 
-	private fun setupTile(tile: ConsoleTileView, index: () -> Int)
+	private fun setupTile(tile: ConsoleChipView, index: () -> Int)
 	{
 		tile.setOnFocusChangeListener { _, hasFocus ->
 			if(hasFocus)
@@ -90,22 +214,28 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 	override fun setHosts(hosts: List<DisplayHost>)
 	{
 		items = hosts.map { it to statusOf(it) }
-		// One tile per console, then the add tile
+		// One chip per console, then the add button
+		var added = false
 		while(tiles.size < items.size)
 		{
-			val tile = ConsoleTileView(activity)
-			tile.glyph = ContextCompat.getDrawable(activity, R.drawable.ic_look_console)
+			val tile = ConsoleChipView(activity)
 			val index = tiles.size
 			setupTile(tile) { index }
 			if(tiles.isEmpty() && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O)
 				tile.isFocusedByDefault = true
 			tiles += tile
-			binding.tilesLayout.addView(tile, tiles.size - 1, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+			binding.tilesLayout.addView(tile, tiles.size - 1)
+			added = true
 		}
 		while(tiles.size > items.size)
 			binding.tilesLayout.removeView(tiles.removeAt(tiles.size - 1))
+		if(added)
+			layoutTiles()
+		arrangeForSize()
 		items.forEachIndexed { i, (_, status) ->
 			tiles[i].light = status.light
+			if(tiles[i].text.toString() != status.name)
+				tiles[i].text = status.name
 			tiles[i].contentDescription = "${status.name}. ${status.state}"
 		}
 		val keyIndex = items.indexOfFirst { it.second.key == chosenKey }
@@ -143,10 +273,12 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 		all.forEachIndexed { i, tile -> tile.chosen = i == index }
 		all.getOrNull(index)?.let { tile ->
 			binding.tilesScrollView.post {
-				binding.tilesScrollView.smoothScrollTo((tile.left - tile.width).coerceAtLeast(0), 0)
+				binding.tilesScrollView.smoothScrollTo((tile.left - dp(48)).coerceAtLeast(0), 0)
 			}
 		}
 		val item = items.getOrNull(index)
+		showPicture(LastPictures.keyOf(item?.first?.registeredHost))
+		binding.secondaryButton.contentDescription = null
 		if(item == null)
 			binding.primaryButton.setOnClickListener { primaryAction(it) }
 		if(item == null && cloudChosen)
@@ -177,14 +309,24 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 		binding.heroNameTextView.text = status.name
 		val lumen = ContextCompat.getColor(activity, if(status.light == ConsoleLight.STANDBY) R.color.ch_standby else R.color.ch_lumen)
 		binding.heroStateTextView.text = SpannableStringBuilder().apply {
-			append(status.state, ForegroundColorSpan(lumen), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-			append(". ")
-			append(status.route)
+			// With the picture, how the console is reached only matters if something is in the way
+			val left = picture?.takeIf { status.light != ConsoleLight.OFF }
+			val state = if(left != null && item.first is DiscoveredDisplayHost && status.light == ConsoleLight.ON)
+				activity.getString(R.string.home_ready_here) else status.state
+			append(state, ForegroundColorSpan(lumen), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+			setSpan(StyleSpan(Typeface.BOLD), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+			if(left != null)
+				append("\n").append(LastPictures.leftText(activity, left.takenAtMs))
+			else
+				append(". ").append(status.route)
 		}
 		binding.heroAppTextView.text = status.app
 		binding.heroAppTextView.isVisible = status.app != null
 		binding.primaryButton.text = status.action
-		binding.secondaryButton.setText(R.string.action_stream_settings)
+		val preferences = Preferences(activity)
+		val quality = activity.getString((if(item.first is PsnDisplayHost) preferences.remoteResolution else preferences.resolution).title)
+		binding.secondaryButton.text = quality
+		binding.secondaryButton.contentDescription = activity.getString(R.string.home_quality, quality)
 		binding.optionsButton.isVisible = status.hasOptions
 		binding.optionsButton.contentDescription = activity.getString(R.string.home_console_options, status.name)
 		binding.optionsButton.setOnClickListener { actions.options(item.first, it) }
@@ -210,7 +352,8 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 
 	override fun setPsnSignedIn(signedIn: Boolean)
 	{
-		binding.accountTextView.setText(if(signedIn) R.string.home_psn_signed_in else R.string.home_psn_signed_out)
+		// Only worth saying when something is missing
+		binding.accountTextView.isInvisible = signedIn
 	}
 
 	override fun setControllerConnected(connected: Boolean)

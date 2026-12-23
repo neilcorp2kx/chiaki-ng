@@ -33,6 +33,9 @@ abstract class HomeScreen(protected val activity: Activity, protected val action
 	abstract fun setPsnSignedIn(signedIn: Boolean)
 	abstract fun setControllerConnected(connected: Boolean)
 
+	/** The settings or the last pictures may have changed */
+	open fun refresh() {}
+
 	/** Controller buttons beyond confirm and back */
 	abstract fun onKeyDown(keyCode: Int): Boolean
 

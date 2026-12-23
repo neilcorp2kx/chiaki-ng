@@ -81,9 +81,21 @@ class ConnectProgress(context: Context, val psn: Boolean, val cloud: Boolean = f
 	var detail: String? = null
 		private set
 
+	/** The furthest step so far. A second try starts over, but the screen does not go backwards. */
+	var reached = 0
+		private set
+
+	private val retryStatus = context.getString(R.string.status_psn_retry)
+
+	/** This is the second try, after the first one did not get through */
+	var secondTry = false
+		private set
+
 	fun reset()
 	{
 		current = 0
+		reached = 0
+		secondTry = false
 		detail = null
 	}
 
@@ -91,6 +103,8 @@ class ConnectProgress(context: Context, val psn: Boolean, val cloud: Boolean = f
 	{
 		if(status.isNullOrBlank())
 			return
+		if(status == retryStatus)
+			secondTry = true
 		val lines = status.lines().map { it.trim() }.filter { it.isNotEmpty() }
 		val rule = rules.firstOrNull { status.startsWith(it.prefix) }
 		if(rule == null)
@@ -100,9 +114,16 @@ class ConnectProgress(context: Context, val psn: Boolean, val cloud: Boolean = f
 			return
 		}
 		current = rule.step
+		reached = maxOf(reached, current)
 		detail = if(rule.detail) lines.joinToString(" ") else lines.drop(1).joinToString(" ").ifEmpty { null }
 	}
 
 	/** 0 to 1, the current step counted as half done */
 	val fraction get() = (current + 0.5f) / steps.size
+
+	/** Like fraction, for the furthest step so far */
+	val reachedFraction get() = (reached + 0.5f) / steps.size
+
+	/** 0 at the first step to 1 at the last */
+	val clarity get() = reached.toFloat() / (steps.size - 1)
 }

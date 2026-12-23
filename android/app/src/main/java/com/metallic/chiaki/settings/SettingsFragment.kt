@@ -45,6 +45,7 @@ class DataStore(val preferences: Preferences): PreferenceDataStore()
 		preferences.hideTouchWithControllerKey -> preferences.hideTouchWithController
 		preferences.discoveryEnabledKey -> preferences.discoveryEnabled
 		preferences.pictureInPictureKey -> preferences.pictureInPicture
+		preferences.keepLastPictureKey -> preferences.keepLastPicture
 		else -> defValue
 	}
 
@@ -64,6 +65,7 @@ class DataStore(val preferences: Preferences): PreferenceDataStore()
 			preferences.hideTouchWithControllerKey -> preferences.hideTouchWithController = value
 			preferences.discoveryEnabledKey -> preferences.discoveryEnabled = value
 			preferences.pictureInPictureKey -> preferences.pictureInPicture = value
+			preferences.keepLastPictureKey -> preferences.keepLastPicture = value
 		}
 	}
 

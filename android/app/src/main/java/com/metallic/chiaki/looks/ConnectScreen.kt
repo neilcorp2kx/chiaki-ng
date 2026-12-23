@@ -3,6 +3,7 @@
 package com.metallic.chiaki.looks
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.LayoutInflater
@@ -22,6 +23,9 @@ abstract class ConnectScreen(protected val context: Context)
 {
 	abstract val root: View
 	abstract fun show(name: String?, progress: ConnectProgress)
+
+	/** The last picture of this console's stream, for a look that shows it */
+	open fun setPicture(bitmap: Bitmap?) {}
 
 	companion object
 	{
@@ -129,6 +133,15 @@ private class ConsoleHomeConnectScreen(context: Context, parent: ViewGroup): Con
 	{
 		binding.trackView.onColor = ContextCompat.getColor(context, R.color.ch_lumen)
 		binding.trackView.trackColor = ContextCompat.getColor(context, R.color.ch_mist)
+		binding.pictureView.setClarity(0f, smooth = false)
+		binding.textLayout.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> binding.pictureView.textTop = v.top }
+	}
+
+	override fun setPicture(bitmap: Bitmap?)
+	{
+		binding.pictureView.setPicture(bitmap, blurred = true)
+		binding.ambientView.isVisible = bitmap == null
+		binding.orbView.isVisible = bitmap == null
 	}
 
 	override fun show(name: String?, progress: ConnectProgress)
@@ -136,7 +149,9 @@ private class ConsoleHomeConnectScreen(context: Context, parent: ViewGroup): Con
 		binding.nameTextView.text = name ?: ""
 		binding.nameTextView.isVisible = name != null
 		binding.stepTextView.setText(progress.steps[progress.current].active)
-		binding.detailTextView.text = progress.detail ?: ""
-		binding.trackView.setProgress(progress.fraction)
+		binding.detailTextView.text = progress.detail
+			?: if(progress.secondTry) context.getString(R.string.connect_second_try) else ""
+		binding.trackView.setProgress(progress.reachedFraction)
+		binding.pictureView.setClarity(progress.clarity)
 	}
 }

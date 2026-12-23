@@ -5,6 +5,7 @@ package com.metallic.chiaki.stream
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.app.AlertDialog
+import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.opengl.GLSurfaceView
 import android.os.*
@@ -58,6 +59,7 @@ import com.google.android.material.button.MaterialButtonToggleGroup
 import com.metallic.chiaki.databinding.StreamOverlayCardsBinding
 import com.metallic.chiaki.looks.AppStyle
 import com.metallic.chiaki.looks.ConnectProgress
+import com.metallic.chiaki.looks.LastPictures
 import com.metallic.chiaki.looks.ConnectScreen
 import com.metallic.chiaki.looks.StreamLook
 import com.metallic.chiaki.looks.applyAppStyle
@@ -89,6 +91,8 @@ class StreamActivity : AppCompatActivity()
 		const val EXTRA_CONNECT_INFO = "connect_info"
 		/** Console name for the connecting screen, optional */
 		const val EXTRA_CONSOLE_NAME = "console_name"
+		/** LastPictures.keyOf the console, to show and keep the last picture of its stream */
+		const val EXTRA_PICTURE_KEY = "picture_key"
 		/** Debug builds only: show the stream screen as connected without a console, for UI tests */
 		const val EXTRA_DEBUG_PRETEND_CONNECTED = "debug_pretend_connected"
 		private const val HIDE_UI_TIMEOUT_MS = 2000L
@@ -137,6 +141,7 @@ class StreamActivity : AppCompatActivity()
 			binding.connectContainer.isVisible = true
 			it.show(consoleName, connectProgress)
 		}
+		setupPicture()
 		if(!appStyle.isClassic)
 		{
 			StreamLook.styleStats(appStyle, binding.filterStatsTextView)
@@ -267,6 +272,26 @@ class StreamActivity : AppCompatActivity()
 		})
 	}
 
+	private var pictureKeeper: PictureKeeper? = null
+	/** Taken during this stream, not yet given to the connecting screen */
+	private var newPicture: Bitmap? = null
+
+	/** The last picture of this console's stream: shown while connecting, and kept for the consoles screen */
+	private fun setupPicture()
+	{
+		val key = intent.getStringExtra(EXTRA_PICTURE_KEY)
+		if(key == null || appStyle != AppStyle.CONSOLE_HOME || !Preferences(this).keepLastPicture)
+			return
+		LastPictures.load(this, key) { picture ->
+			if(picture != null && !isDestroyed)
+				connectScreen?.setPicture(picture.bitmap)
+		}
+		pictureKeeper = PictureKeeper(this, key,
+			surfaceView = { if(filterRenderer != null) binding.filterSurfaceView else binding.surfaceView },
+			// For a reconnect during the stream
+			onPicture = { newPicture = it })
+	}
+
 	private var controllerFeedback: ControllerFeedback? = null
 
 	private val consoleName get() = intent.getStringExtra(EXTRA_CONSOLE_NAME)
@@ -364,6 +389,8 @@ class StreamActivity : AppCompatActivity()
 		container.animate().cancel()
 		if(show)
 		{
+			newPicture?.let { connectScreen?.setPicture(it) }
+			newPicture = null
 			container.alpha = 1f
 			container.isVisible = true
 		}
@@ -434,6 +461,7 @@ class StreamActivity : AppCompatActivity()
 			finish()
 			return
 		}
+		pictureKeeper?.take()
 		if(isCloud)
 		{
 			MaterialAlertDialogBuilder(this)
@@ -459,6 +487,8 @@ class StreamActivity : AppCompatActivity()
 
 	private fun restAndFinish()
 	{
+		// Not the console's own screens while it goes to rest
+		pictureKeeper?.stop()
 		viewModel.session.gotoBed()
 		// Give the control message a moment to go out before the session stops.
 		uiVisibilityHandler.postDelayed({ finish() }, 500)
@@ -643,6 +673,7 @@ class StreamActivity : AppCompatActivity()
 
 	private fun stopStreaming()
 	{
+		pictureKeeper?.stop()
 		uiVisibilityHandler.removeCallbacks(statsRunnable)
 		autoReconnect.cancel()
 		// The session ends when the stream is hidden, and with it the microphone.
@@ -833,7 +864,12 @@ class StreamActivity : AppCompatActivity()
 		updatePipParams()
 		binding.menuButton.isVisible = state == StreamStateConnected
 		if(state == StreamStateConnected)
+		{
 			autoReconnect.onPlaying()
+			pictureKeeper?.start()
+		}
+		else
+			pictureKeeper?.stop()
 		if(connectScreen != null)
 		{
 			showConnectScreen(state == StreamStateConnecting || state == StreamStateIdle || autoReconnect.active)

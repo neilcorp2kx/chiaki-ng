@@ -47,6 +47,7 @@ import android.widget.PopupMenu
 import com.metallic.chiaki.looks.AppStyle
 import com.metallic.chiaki.looks.HomeActions
 import com.metallic.chiaki.looks.HomeScreen
+import com.metallic.chiaki.looks.LastPictures
 import com.metallic.chiaki.looks.applyAppStyle
 import com.metallic.chiaki.session.ControllerFeedback
 
@@ -104,6 +105,7 @@ class MainActivity : AppCompatActivity()
 		home.contentView.padForSystemBars()
 		viewModel.displayHosts.observe(this, Observer { home.setHosts(it) })
 		viewModel.discoveryActive.observe(this, Observer { home.setDiscoveryActive(it) })
+		LastPictures.changes.observe(this, Observer { home.refresh() })
 		getSystemService(InputManager::class.java)?.registerInputDeviceListener(inputDeviceListener, null)
 	}
 
@@ -141,6 +143,7 @@ class MainActivity : AppCompatActivity()
 			return
 		}
 		home?.setPsnSignedIn(PsnAccount.get(this).isSignedIn)
+		home?.refresh()
 		updateControllerConnected()
 	}
 
@@ -404,6 +407,7 @@ class MainActivity : AppCompatActivity()
 			Intent(this@MainActivity, StreamActivity::class.java).let {
 				it.putExtra(StreamActivity.EXTRA_CONNECT_INFO, connectInfo)
 				it.putExtra(StreamActivity.EXTRA_CONSOLE_NAME, device.name)
+				it.putExtra(StreamActivity.EXTRA_PICTURE_KEY, LastPictures.keyOf(registeredHost))
 				startActivity(it)
 			}
 		}
@@ -428,6 +432,7 @@ class MainActivity : AppCompatActivity()
 				Intent(this, StreamActivity::class.java).let {
 					it.putExtra(StreamActivity.EXTRA_CONNECT_INFO, connectInfo)
 					it.putExtra(StreamActivity.EXTRA_CONSOLE_NAME, host.name)
+					it.putExtra(StreamActivity.EXTRA_PICTURE_KEY, LastPictures.keyOf(registeredHost))
 					startActivity(it)
 				}
 			}

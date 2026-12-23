@@ -46,7 +46,8 @@ import com.metallic.chiaki.manualconsole.EditManualConsoleActivity
 /**
  * Debug builds only: the looks' screens with sample consoles, for screenshots without a console.
  * Extras: look (status_light, console_home), screen (home, empty, connect, stream, realstream, settings [category], regist, manual),
- * psn (connect over PSN, default true), step (freeze the connect screen at this status), controller.
+ * psn (connect over PSN, default true), step (freeze the connect screen at this status), controller,
+ * picture (LastPictures key of the picture for connect and realstream).
  */
 class ThemePreviewActivity: AppCompatActivity()
 {
@@ -122,6 +123,7 @@ class ThemePreviewActivity: AppCompatActivity()
 			startActivity(Intent(this, StreamActivity::class.java)
 				.putExtra(StreamActivity.EXTRA_CONNECT_INFO, info)
 				.putExtra(StreamActivity.EXTRA_CONSOLE_NAME, "Test console")
+				.putExtra(StreamActivity.EXTRA_PICTURE_KEY, intent.getStringExtra("picture"))
 				.putExtra(StreamActivity.EXTRA_DEBUG_PRETEND_CONNECTED, intent.getBooleanExtra("pretend", false)))
 			finish()
 			return
@@ -153,6 +155,7 @@ class ThemePreviewActivity: AppCompatActivity()
 		home.setHosts(hosts)
 		home.setDiscoveryActive(true)
 		home.setPsnSignedIn(true)
+		LastPictures.changes.observe(this) { home.refresh() }
 		home.setControllerConnected(intent.getBooleanExtra("controller", false))
 	}
 
@@ -165,6 +168,7 @@ class ThemePreviewActivity: AppCompatActivity()
 		val screen = ConnectScreen.create(style, this, container) ?: return
 		container.addView(screen.root)
 		setContentView(container)
+		intent.getStringExtra("picture")?.let { key -> LastPictures.load(this, key) { screen.setPicture(it?.bitmap) } }
 		val psn = intent.getBooleanExtra("psn", true)
 		val progress = ConnectProgress(this, psn)
 		val statuses = if(psn)

@@ -208,7 +208,22 @@
     <string name="home_empty_title">No consoles yet</string>
     <string name="home_empty_body">Sign in to PSN to see the consoles on your account, or turn on Find on network to see the consoles at home.</string>
     <string name="home_hint_status_light">A  Play      Y  Options      Menu  Add a console</string>
-    <string name="home_hint_console_home">Left and right to choose a console</string>
+    <string name="home_hint_console_home">Choose a console, then press A to play</string>
+    <string name="home_ready_here">Ready, on your network</string>
+    <string name="home_left_now">You left here just now</string>
+    <plurals name="home_left_minutes">
+        <item quantity="one">You left here %d minute ago</item>
+        <item quantity="other">You left here %d minutes ago</item>
+    </plurals>
+    <plurals name="home_left_hours">
+        <item quantity="one">You left here %d hour ago</item>
+        <item quantity="other">You left here %d hours ago</item>
+    </plurals>
+    <plurals name="home_left_days">
+        <item quantity="one">You left here yesterday</item>
+        <item quantity="other">You left here %d days ago</item>
+    </plurals>
+    <string name="home_quality">Stream settings, %s</string>
     <string name="home_console_options">Options for %s</string>
     <string name="home_add_tile">Add a console</string>
 
@@ -255,6 +270,7 @@
     <string name="connect_step_lan_session_done">Session accepted</string>
     <string name="connect_step_picture">Starting the picture</string>
     <string name="connect_step_picture_done">Picture started</string>
+    <string name="connect_second_try">Second try. The first one did not get through.</string>
     <string name="connect_cancel_hint">Back to cancel</string>
 
     <string name="stream_leave">Leave</string>
@@ -374,6 +390,9 @@
     <string name="settings_menu_shortcut_summary">Hold L1, R1, L3 and R3 together, then let go. Move through the menu with the D-pad, A chooses, B closes.</string>
 
     <!-- Picture-in-picture when leaving the app during a stream -->
+    <string name="preferences_keep_last_picture_key">keep_last_picture</string>
+    <string name="preferences_keep_last_picture_title">Show where you left off</string>
+    <string name="preferences_keep_last_picture_summary">Console home shows the last picture from your stream. It keeps one per console, only on this device. Turning this off deletes them.</string>
     <string name="preferences_pip_key">stream_picture_in_picture</string>
     <string name="preferences_pip_title">Picture-in-picture</string>
     <string name="preferences_pip_summary">Keep playing in a small window when you leave the app. Closing the window ends the stream.</string>

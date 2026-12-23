@@ -11,6 +11,12 @@
             app:summary="%s"
             app:icon="@drawable/ic_display_normal"/>
 
+        <SwitchPreference
+            app:key="@string/preferences_keep_last_picture_key"
+            app:title="@string/preferences_keep_last_picture_title"
+            app:summary="@string/preferences_keep_last_picture_summary"
+            app:defaultValue="true" />
+
         <Preference
             app:key="registered_hosts"
             tools:summary="@string/preferences_registered_hosts_summary"
