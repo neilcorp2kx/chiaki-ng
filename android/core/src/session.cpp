@@ -1,0 +1,649 @@
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
+// Home streaming on chiaki-ng-core (libchiaking), behind the same Kotlin Session as chiaki-jni.
+#include "audio.hpp"
+#ifdef CORE_DEMO
+#include "demo.hpp"
+#endif
+#include "log.hpp"
+#include "video.hpp"
+
+#include <libchiaking/chiaki_ng.hpp>
+#include <libchiaking/consoles.hpp>
+#include <libchiaking/detail/diagnostics/log_queue.hpp>
+#include <libchiaking/platform/default.hpp>
+#include <libchiaking/platform/platform.hpp>
+#include <libchiaking/play.hpp>
+#include <libchiaking/testing/in_memory_console_store.hpp>
+#include <libchiaking/testing/in_memory_credential_store.hpp>
+#include <libchiaking/testing/in_memory_record_store.hpp>
+#include <libchiaking/users.hpp>
+
+#include <android/native_window_jni.h>
+#include <jni.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <optional>
+#include <string>
+#include <thread>
+
+namespace play = libchiaking::play;
+namespace consoles = libchiaking::consoles;
+namespace media = libchiaking::media;
+namespace controllers = libchiaking::controllers;
+namespace platform = libchiaking::platform;
+
+static JavaVM *vm = nullptr;
+
+/// The calling thread's JNIEnv. A native thread is attached once and detached when it exits.
+static JNIEnv *jni_env()
+{
+	JNIEnv *env = nullptr;
+	if(vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) == JNI_OK)
+		return env;
+	struct Attachment
+	{
+		~Attachment() { vm->DetachCurrentThread(); }
+	};
+	if(vm->AttachCurrentThread(&env, nullptr) != JNI_OK)
+		return nullptr;
+	static thread_local Attachment attachment;
+	(void)attachment;
+	return env;
+}
+
+static std::string string_from(JNIEnv *env, jstring text)
+{
+	if(!text)
+		return {};
+	const char *chars = env->GetStringUTFChars(text, nullptr);
+	std::string result = chars ? chars : "";
+	if(chars)
+		env->ReleaseStringUTFChars(text, chars);
+	return result;
+}
+
+template <size_t N>
+static std::optional<std::array<std::byte, N>> bytes_from(JNIEnv *env, jbyteArray array)
+{
+	if(!array || env->GetArrayLength(array) != static_cast<jsize>(N))
+		return std::nullopt;
+	std::array<std::byte, N> result;
+	env->GetByteArrayRegion(array, 0, N, reinterpret_cast<jbyte *>(result.data()));
+	return result;
+}
+
+/// The Kotlin Session's private event functions
+class JavaEvents
+{
+public:
+	JavaEvents(JNIEnv *env, jobject session) : session_(env->NewGlobalRef(session))
+	{
+		jclass cls = env->GetObjectClass(session);
+		connected_ = env->GetMethodID(cls, "eventConnected", "()V");
+		login_pin_ = env->GetMethodID(cls, "eventLoginPinRequest", "(Z)V");
+		quit_ = env->GetMethodID(cls, "eventQuit", "(ILjava/lang/String;)V");
+		rumble_ = env->GetMethodID(cls, "eventRumble", "(II)V");
+		status_ = env->GetMethodID(cls, "eventStatus", "(Ljava/lang/String;)V");
+		led_ = env->GetMethodID(cls, "eventLedColor", "(III)V");
+		player_ = env->GetMethodID(cls, "eventPlayerIndex", "(I)V");
+	}
+	~JavaEvents()
+	{
+		if(JNIEnv *env = jni_env())
+			env->DeleteGlobalRef(session_);
+	}
+	JavaEvents(const JavaEvents &) = delete;
+	JavaEvents &operator=(const JavaEvents &) = delete;
+
+	void connected() { call(connected_); }
+	void login_pin(bool incorrect) { call(login_pin_, static_cast<jboolean>(incorrect)); }
+	void rumble(int left, int right) { call(rumble_, left, right); }
+	void led(int red, int green, int blue) { call(led_, red, green, blue); }
+	void player(int index) { call(player_, index); }
+	void status(const char *text) { with_text(text, [this](JNIEnv *env, jstring s) { env->CallVoidMethod(session_, status_, s); }); }
+	void quit(int reason, const std::string &text)
+	{
+		with_text(text.c_str(), [this, reason](JNIEnv *env, jstring s) { env->CallVoidMethod(session_, quit_, reason, s); });
+	}
+
+private:
+	static void clear(JNIEnv *env)
+	{
+		if(env->ExceptionCheck())
+		{
+			env->ExceptionDescribe();
+			env->ExceptionClear();
+		}
+	}
+	template <class... Args> void call(jmethodID method, Args... args)
+	{
+		if(JNIEnv *env = jni_env())
+		{
+			env->CallVoidMethod(session_, method, args...);
+			clear(env);
+		}
+	}
+	template <class F> void with_text(const char *text, F &&f)
+	{
+		JNIEnv *env = jni_env();
+		if(!env)
+			return;
+		std::string ascii = text; // NewStringUTF() aborts on text that is not modified UTF-8
+		std::replace_if(ascii.begin(), ascii.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; }, '?');
+		jstring string = ascii.empty() ? nullptr : env->NewStringUTF(ascii.c_str());
+		f(env, string);
+		clear(env);
+		if(string)
+			env->DeleteLocalRef(string);
+	}
+
+	jobject session_;
+	jmethodID connected_, login_pin_, quit_, rumble_, status_, led_, player_;
+};
+
+/// Haptics PCM (stereo 16 bit) as rumble, like chiaki-jni.c and the desktop GUI
+class HapticsRumble
+{
+public:
+	explicit HapticsRumble(int percent) : percent_(static_cast<uint32_t>(std::max(percent, 0))) {}
+
+	std::optional<std::pair<int, int>> add(std::span<const std::byte> pcm)
+	{
+		const size_t count = pcm.size() / 4;
+		if(count == 0 || percent_ == 0)
+			return std::nullopt;
+		std::array<uint32_t, 2> sum{};
+		for(size_t i = 0; i < count * 2; i++)
+		{
+			int16_t sample;
+			std::memcpy(&sample, pcm.data() + i * 2, sizeof(sample));
+			sum[i % 2] += static_cast<uint32_t>(std::abs(static_cast<int>(sample))) * 2;
+		}
+		for(size_t c = 0; c < 2; c++)
+			max_[c] = std::max(max_[c], sum[c] / static_cast<uint32_t>(count));
+		if(++packets_ < packets_per_rumble)
+			return std::nullopt;
+		std::array<int, 2> out{};
+		for(size_t c = 0; c < 2; c++)
+			out[c] = max_[c] > min_strength ? static_cast<int>(std::min(max_[c] * percent_ / 100 / 256, 255u)) : 0;
+		max_ = {};
+		packets_ = 0;
+		const bool on = out[0] != 0 || out[1] != 0;
+		if(!on && !rumbling_)
+			return std::nullopt;
+		rumbling_ = on;
+		return std::pair{out[0], out[1]};
+	}
+
+private:
+	static constexpr int packets_per_rumble = 3;
+	static constexpr uint32_t min_strength = 100;
+	const uint32_t percent_;
+	std::array<uint32_t, 2> max_{};
+	int packets_ = 0;
+	bool rumbling_ = false;
+};
+
+class NoDatacenters final : public play::DatacenterStore
+{
+public:
+	auto load(libchiaking::catalog::ServiceGeneration)
+		-> libchiaking::Expected<std::vector<play::DatacenterMeasurement>, Error> override
+	{
+		return std::vector<play::DatacenterMeasurement>{};
+	}
+	auto save(libchiaking::catalog::ServiceGeneration, std::span<const play::DatacenterMeasurement>)
+		-> libchiaking::Expected<void, Error> override
+	{
+		return {};
+	}
+};
+
+// Values of ChiakiQuitReason, which the app's QuitReason uses
+enum Quit : int
+{
+	quit_stopped = 1, quit_request_unknown = 2, quit_request_refused = 3, quit_in_use = 4, quit_version = 6,
+	quit_ctrl_unknown = 7, quit_ctrl_refused = 9, quit_stream_unknown = 10, quit_remote_shutdown = 12
+};
+
+static int quit_reason(const play::Outcome &outcome)
+{
+	using Ending = play::Outcome::Ending;
+	using Cause = play::EndReason::Cause;
+	using Reason = play::ConsoleQuit::Reason;
+	if(outcome.ending() == Ending::left || outcome.ending() == Ending::finished)
+		return quit_stopped;
+	if(const auto &quit = outcome.quit())
+	{
+		if(quit->reason() == Reason::time_limit_reached || quit->reason() == Reason::trial_ended)
+			return quit_remote_shutdown;
+		if(quit->reason() < Reason::time_limit_reached) // same order as ChiakiQuitReason, without NONE
+			return static_cast<int>(quit->reason()) + 1;
+	}
+	switch(outcome.cause().value_or(Cause::connection_lost))
+	{
+		case Cause::session_request_in_use: return quit_in_use;
+		case Cause::session_request_connection_refused: return quit_request_refused;
+		case Cause::session_request_version_mismatch: return quit_version;
+		case Cause::session_request_truncated:
+		case Cause::session_request_network_failure:
+		case Cause::session_request_timeout:
+		case Cause::session_request_invalid_response:
+		case Cause::session_request_too_large:
+		case Cause::session_request_refused: return quit_request_unknown;
+		case Cause::control_connection_refused: return quit_ctrl_refused;
+		case Cause::control_failed:
+		case Cause::control_network_failure:
+		case Cause::control_timeout:
+		case Cause::control_truncated:
+		case Cause::control_invalid_response:
+		case Cause::control_too_large:
+		case Cause::control_refused:
+		case Cause::control_handoff_failure: return quit_ctrl_unknown;
+		default: return quit_stream_unknown;
+	}
+}
+
+/// Same texts as chiaki-jni.c, which the app's connect screens match on
+static const char *status_text(play::ConnectStep step)
+{
+	switch(step)
+	{
+		case play::ConnectStep::waking_console: return "Waking the console…";
+		case play::ConnectStep::requesting_session: return "Requesting a Remote Play session…";
+		case play::ConnectStep::opening_control: return "The console accepted the connection…";
+		case play::ConnectStep::measuring_connection: return "Measuring the network…";
+		case play::ConnectStep::starting_stream: return "Starting the video stream…";
+		default: return nullptr;
+	}
+}
+
+struct Request
+{
+	std::string host;
+	consoles::HardwareId hardware_id;
+	consoles::Firmware firmware;
+	consoles::PairingKeys keys;
+	play::Preferences preferences;
+	int haptics_percent;
+};
+
+class CoreSession final : private media::MediaSink, private play::SessionEvents
+{
+public:
+	CoreSession(JNIEnv *env, jobject java_session, Request request)
+		: java_(env, java_session), haptics_(request.haptics_percent),
+		preferences_(request.preferences), generation_(request.firmware.generation()),
+		hardware_id_(request.hardware_id),
+		credentials_(stock_.threading()), saved_consoles_(stock_.threading()), records_(stock_.threading()),
+		video_(make_video())
+	{
+		log_thread_ = std::thread([this] {
+			while(!log_stop_)
+			{
+				drain_log();
+				std::this_thread::sleep_for(std::chrono::milliseconds(50));
+			}
+			drain_log();
+		});
+		ready_ = prepare(std::move(request));
+	}
+
+	~CoreSession() override
+	{
+		if(session_)
+		{
+			session_->leave();
+			session_->wait_until_ended();
+		}
+		video_.set_window(nullptr); // its threads use live_
+		live_ = nullptr;
+		session_.reset();
+		library_.reset();
+		log_stop_ = true;
+		log_thread_.join();
+	}
+
+	bool ready() const { return ready_; }
+
+	bool start()
+	{
+		if(!ready_ || session_)
+			return false;
+		const auto console = library_->consoles().find(hardware_id_);
+		if(!console)
+			return false;
+#ifdef CORE_DEMO
+		auto started = demo_
+			? library_->play().start_scripted(player_, play::Where::home, demo_->link(), preferences_, *this, *this)
+			: library_->play().start_on_console(player_, console, preferences_, *this, *this);
+#else
+		auto started = library_->play().start_on_console(player_, console, preferences_, *this, *this);
+#endif
+		if(!started)
+		{
+			log_line('E', "session: start refused (%d)", static_cast<int>(started.error().kind()));
+			return false;
+		}
+		session_ = std::move(started.value());
+		live_ = session_.get();
+		return true;
+	}
+
+	bool stop(play::Leave how) { return session_ && session_->leave(how); }
+	void join() { if(session_) session_->wait_until_ended(); }
+	void set_window(ANativeWindow *window) { video_.set_window(window); }
+
+	void set_controller(const controllers::ControllerState &state)
+	{
+		if(session_)
+			(void)session_->controllers().send(controllers::SeatNumber::first(), state);
+	}
+
+	void set_login_pin(const std::string &pin)
+	{
+		auto code = play::AccessCode::parse(pin);
+		if(!code)
+			java_.login_pin(true); // not four digits: ask again
+		else if(session_)
+			(void)session_->login_pin().submit(std::move(*code));
+	}
+
+	/// Mbit/s, packet loss 0..1, round trip in ms, frames rendered
+	std::array<double, 4> stats() const
+	{
+		if(!session_)
+			return {};
+		const auto link = session_->statistics().link;
+		return {static_cast<double>(link.video_metrics.throughput_bps) / 1e6, link.reception.loss_ratio,
+			static_cast<double>(link.round_trip.smoothed_us) / 1e3, static_cast<double>(video_.frames_rendered())};
+	}
+
+private:
+	VideoDecoder make_video()
+	{
+		const auto picture = preferences_.picture.on_console(generation_);
+		return VideoDecoder(static_cast<int32_t>(picture.width()), static_cast<int32_t>(picture.height()),
+			picture.codec() != media::VideoCodec::h264, {
+				.presented = [this] { if(auto *s = live_.load()) (void)s->video_presented(); },
+				.need_keyframe = [this] { if(auto *s = live_.load()) (void)s->request_keyframe(); },
+				.rejected = [this](int cause) { if(auto *s = live_.load()) s->video_rejected(0, cause); }});
+	}
+
+	bool prepare(Request request)
+	{
+		const auto generation = request.firmware.generation();
+#ifdef CORE_DEMO
+		if(request.host.starts_with("demo:"))
+		{
+			demo_ = std::make_unique<Demo>(stock_.threading(), stock_.clock(), request.host.substr(5));
+			request.host = "192.0.2.1";
+		}
+#endif
+		auto host = consoles::Host::create(request.host, generation);
+		if(!host)
+		{
+			log_line('E', "session: address not usable");
+			return false;
+		}
+		// The app keeps the registration; the core gets it for this session only. A home player
+		// needs no PSN account, the id just ties the player to the pairing.
+		const libchiaking::AccountId account{1};
+		if(!saved_consoles_.save(consoles::SavedConsole{hardware_id_, request.firmware,
+				consoles::ConsoleName::of(generation), std::move(host.value())})
+			|| !saved_consoles_.save(consoles::SavedPairing{account, hardware_id_, std::move(request.keys)}))
+			return false;
+		auto opened = libchiaking::ChiakiNg::open(stock_.factory(),
+			{credentials_, saved_consoles_, datacenters_, nullptr, records_});
+		if(!opened)
+			return false;
+		library_.emplace(std::move(opened.value()));
+		auto player = library_->users().add_home_user(account, "player");
+		if(!player || !library_->consoles().remember_saved())
+			return false;
+		player_ = std::move(player.value());
+		return true;
+	}
+
+	void drain_log()
+	{
+		static constexpr char levels[] = {'E', 'W', 'I', 'V', 'D'};
+		while(const auto record = stock_.log().read())
+		{
+			char level = 'I';
+			switch(record->severity())
+			{
+				case platform::LogSeverity::error: level = levels[0]; break;
+				case platform::LogSeverity::warning: level = levels[1]; break;
+				case platform::LogSeverity::info: level = levels[2]; break;
+				case platform::LogSeverity::verbose: level = levels[3]; break;
+				case platform::LogSeverity::debug: level = levels[4]; break;
+			}
+			log_line(level, "%s", record->c_str());
+		}
+	}
+
+	// MediaSink, on the session's thread
+	void on_stream_description(const media::StreamDescription &) override {}
+	media::VideoResult on_video(const media::VideoUnit &unit) override
+	{
+		if(unit.profile_changed())
+			video_.set_header(unit.profile_header());
+		if(unit.frame().profile_header())
+		{
+			video_.set_header(unit.frame().bytes());
+			return {};
+		}
+		if(!video_.submit(unit.frame().bytes()))
+			return {.verdict = media::VideoVerdict::dropped};
+		return {};
+	}
+	void on_video_gap() override {}
+	media::AudioResult on_audio(const media::AudioUnit &unit) override
+	{
+		audio_.push(unit);
+		return {};
+	}
+	void on_feedback(const controllers::ControllerFeedback &feedback) override
+	{
+		if(const auto *rumble = feedback.get<controllers::Rumble>())
+			java_.rumble(rumble->left, rumble->right);
+		else if(const auto *haptics = feedback.get<controllers::HapticAudio>())
+		{
+			if(const auto strength = haptics_.add(haptics->pcm))
+				java_.rumble(strength->first, strength->second);
+		}
+		else if(const auto *light = feedback.get<controllers::Lightbar>())
+			java_.led(light->colour.red, light->colour.green, light->colour.blue);
+		else if(const auto *leds = feedback.get<controllers::PlayerLeds>())
+			java_.player(leds->player);
+	}
+
+	// SessionEvents, on the session's thread
+	void on_state(play::SessionState state) override
+	{
+		if(state == play::SessionState::playing)
+			java_.connected();
+	}
+	void on_connect_progress(const play::ConnectProgress &progress) override
+	{
+		if(progress.step == last_step_)
+			return;
+		last_step_ = progress.step;
+		if(const char *text = status_text(progress.step))
+			java_.status(text);
+	}
+	void on_login_pin_needed(bool incorrect) override { java_.login_pin(incorrect); }
+	void on_ended(const play::Outcome &outcome) override
+	{
+		std::string detail;
+		if(outcome.quit())
+			detail = outcome.quit()->text();
+		if(detail.empty() && outcome.reason())
+			detail = outcome.reason()->detail();
+		log_line('I', "session: ended (ending %d, cause %d) %s", static_cast<int>(outcome.ending()),
+			outcome.cause() ? static_cast<int>(*outcome.cause()) : -1, detail.c_str());
+		java_.quit(quit_reason(outcome), detail);
+	}
+
+	JavaEvents java_;
+	HapticsRumble haptics_;
+	const play::Preferences preferences_;
+	const consoles::Generation generation_;
+	const consoles::HardwareId hardware_id_;
+	platform::DefaultPlatform stock_;
+	libchiaking::testing::InMemoryCredentialStore credentials_;
+	libchiaking::testing::InMemoryConsoleStore saved_consoles_;
+	libchiaking::testing::InMemoryRecordStore records_;
+	NoDatacenters datacenters_;
+#ifdef CORE_DEMO
+	std::unique_ptr<Demo> demo_;
+#endif
+	std::optional<libchiaking::ChiakiNg> library_;
+	std::shared_ptr<libchiaking::users::PsUser> player_;
+	std::atomic<play::Session *> live_{nullptr};
+	AudioPlayer audio_;
+	VideoDecoder video_;
+	std::optional<play::ConnectStep> last_step_;
+	std::shared_ptr<play::Session> session_;
+	std::atomic<bool> log_stop_{false};
+	std::thread log_thread_;
+	bool ready_ = false;
+};
+
+static std::optional<consoles::Firmware> firmware_from(jint target)
+{
+	using Family = consoles::Firmware::Family;
+	switch(target)
+	{
+		case 800: return consoles::Firmware{Family::ps4_8};
+		case 900: return consoles::Firmware{Family::ps4_9};
+		case 1000: return consoles::Firmware{Family::ps4_10};
+		case 1000100: return consoles::Firmware{Family::ps5_1};
+		default: return std::nullopt;
+	}
+}
+
+static CoreSession *self(jlong ptr) { return reinterpret_cast<CoreSession *>(ptr); }
+
+extern "C" {
+
+JNIEXPORT jint JNI_OnLoad(JavaVM *java_vm, void *)
+{
+	vm = java_vm;
+	return JNI_VERSION_1_6;
+}
+
+#define JNI_FCN(name) Java_com_metallic_chiaki_lib_CoreNative_##name
+
+/// Returns 0 when the session cannot be created.
+JNIEXPORT jlong JNICALL JNI_FCN(create)(JNIEnv *env, jclass, jobject java_session, jstring log_file, jboolean verbose,
+	jstring host, jbyteArray mac, jint target, jint key_type, jbyteArray regist_key, jbyteArray rp_key,
+	jint height, jint fps, jint bitrate, jint codec, jint haptics_percent)
+{
+	log_open(log_file ? string_from(env, log_file).c_str() : nullptr, verbose);
+	const auto mac_bytes = bytes_from<consoles::HardwareId::size>(env, mac);
+	const auto regist_bytes = bytes_from<consoles::PairingKeys::registration_key_size>(env, regist_key);
+	const auto rp_bytes = bytes_from<consoles::PairingKeys::remote_play_key_size>(env, rp_key);
+	const auto firmware = firmware_from(target);
+	const auto hardware_id = mac_bytes ? consoles::HardwareId::from_bytes(*mac_bytes) : std::nullopt;
+	auto keys = regist_bytes && rp_bytes
+		? consoles::PairingKeys::create(*regist_bytes, *rp_bytes, static_cast<uint32_t>(key_type)) : std::nullopt;
+	const auto video_codec = codec == 2 ? media::VideoCodec::h265_hdr : codec == 1 ? media::VideoCodec::h265 : media::VideoCodec::h264;
+	const auto picture = play::PictureRequest::create(static_cast<uint32_t>(height), static_cast<uint32_t>(fps),
+		static_cast<uint32_t>(bitrate), video_codec);
+	if(!firmware || !hardware_id || !keys || !picture)
+	{
+		log_line('E', "session: invalid request (console type %d, id %d, keys %d, picture %d)",
+			firmware.has_value(), hardware_id.has_value(), keys.has_value(), picture.has_value());
+		log_close();
+		return 0;
+	}
+	play::Preferences preferences;
+	preferences.picture = *picture;
+	preferences.controls = play::ControlsRequest{
+		haptics_percent > 0 ? play::ControllerChoice::dualsense : play::ControllerChoice::dualshock4,
+		play::FeedbackStyle::standard, false};
+	preferences.reconnect_after_drop = false; // the app reconnects (AutoReconnect)
+	auto session = std::make_unique<CoreSession>(env, java_session,
+		Request{string_from(env, host), *hardware_id, *firmware, std::move(*keys), preferences, haptics_percent});
+	if(!session->ready())
+	{
+		session.reset();
+		log_close();
+		return 0;
+	}
+	log_line('I', "session: chiaki-ng-core engine, %dp%d %d kbit/s codec %d", height, fps, bitrate, codec);
+	return reinterpret_cast<jlong>(session.release());
+}
+
+JNIEXPORT void JNICALL JNI_FCN(free)(JNIEnv *, jclass, jlong ptr)
+{
+	delete self(ptr);
+	log_close();
+}
+
+JNIEXPORT jboolean JNICALL JNI_FCN(start)(JNIEnv *, jclass, jlong ptr) { return self(ptr)->start(); }
+
+JNIEXPORT void JNICALL JNI_FCN(stop)(JNIEnv *, jclass, jlong ptr, jboolean rest)
+{
+	self(ptr)->stop(rest ? play::Leave::rest_console : play::Leave::disconnect);
+}
+
+JNIEXPORT void JNICALL JNI_FCN(join)(JNIEnv *, jclass, jlong ptr) { self(ptr)->join(); }
+
+JNIEXPORT void JNICALL JNI_FCN(setSurface)(JNIEnv *env, jclass, jlong ptr, jobject surface)
+{
+	self(ptr)->set_window(surface ? ANativeWindow_fromSurface(env, surface) : nullptr);
+}
+
+/// ints: buttons, l2, r2, left x/y, right x/y, then id, x, y per touch. motion: gyro, accel, orientation.
+JNIEXPORT void JNICALL JNI_FCN(setController)(JNIEnv *env, jclass, jlong ptr, jintArray ints, jfloatArray motion)
+{
+	std::array<jint, 13> v;
+	std::array<jfloat, 10> m;
+	env->GetIntArrayRegion(ints, 0, v.size(), v.data());
+	env->GetFloatArrayRegion(motion, 0, m.size(), m.data());
+	if(env->ExceptionCheck())
+		return;
+	controllers::ControllerState state;
+	state.buttons = static_cast<uint32_t>(v[0]) & controllers::ControllerState::button_mask;
+	state.l2 = static_cast<uint8_t>(v[1]);
+	state.r2 = static_cast<uint8_t>(v[2]);
+	state.left_x = static_cast<int16_t>(v[3]);
+	state.left_y = static_cast<int16_t>(v[4]);
+	state.right_x = static_cast<int16_t>(v[5]);
+	state.right_y = static_cast<int16_t>(v[6]);
+	for(size_t i = 0; i < 2; i++)
+		state.touches[i] = {.id = static_cast<int8_t>(v[7 + i * 3]), .x = static_cast<uint16_t>(v[8 + i * 3]),
+			.y = static_cast<uint16_t>(v[9 + i * 3])};
+	state.gyro_x = m[0], state.gyro_y = m[1], state.gyro_z = m[2];
+	state.accel_x = m[3], state.accel_y = m[4], state.accel_z = m[5];
+	state.orient_x = m[6], state.orient_y = m[7], state.orient_z = m[8], state.orient_w = m[9];
+	self(ptr)->set_controller(state);
+}
+
+JNIEXPORT void JNICALL JNI_FCN(setLoginPin)(JNIEnv *env, jclass, jlong ptr, jstring pin)
+{
+	self(ptr)->set_login_pin(string_from(env, pin));
+}
+
+JNIEXPORT jdoubleArray JNICALL JNI_FCN(stats)(JNIEnv *env, jclass, jlong ptr)
+{
+	const auto stats = self(ptr)->stats();
+	jdoubleArray result = env->NewDoubleArray(stats.size());
+	env->SetDoubleArrayRegion(result, 0, stats.size(), stats.data());
+	return result;
+}
+
+JNIEXPORT void JNICALL JNI_FCN(logInfo)(JNIEnv *env, jclass, jstring text)
+{
+	log_line('I', "%s", string_from(env, text).c_str());
+}
+
+}

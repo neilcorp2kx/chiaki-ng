@@ -37,6 +37,7 @@ import kotlinx.coroutines.withContext
 import android.content.Intent
 import com.metallic.chiaki.common.Preferences
 import com.metallic.chiaki.lib.ConnectInfo
+import com.metallic.chiaki.lib.CoreRegistration
 import com.metallic.chiaki.stream.StreamActivity
 import com.metallic.chiaki.settings.SettingsActivity
 import com.metallic.chiaki.regist.RegistActivity
@@ -82,7 +83,11 @@ class ThemePreviewActivity: AppCompatActivity()
 		{
 			// The real stream screen, connecting to an unreachable test address (RFC 5737)
 			super.onCreate(savedInstanceState)
-			val info = ConnectInfo(true, "192.0.2.1", ByteArray(0x10), ByteArray(0x10), Preferences(this).videoProfile)
+			// or, with the extra core, chiaki-ng-core and optionally another host ("demo:<file>")
+			val keys = ByteArray(0x10) { 0x31 }
+			val info = ConnectInfo(true, intent.getStringExtra("host") ?: "192.0.2.1", keys, keys, Preferences(this).videoProfile,
+				hapticsRumblePercent = 100,
+				core = if(intent.getBooleanExtra("core", false)) CoreRegistration(Target.PS5_1, ByteArray(6) { 0x12 }, 2) else null)
 			startActivity(Intent(this, StreamActivity::class.java)
 				.putExtra(StreamActivity.EXTRA_CONNECT_INFO, info)
 				.putExtra(StreamActivity.EXTRA_CONSOLE_NAME, "Test console")

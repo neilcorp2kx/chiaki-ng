@@ -14,3 +14,6 @@
 .cxx
 /app/release
 keystore.jks
+
+# Built by android/core/build.sh
+/app/src/main/jniLibs/

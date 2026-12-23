@@ -120,6 +120,8 @@
     <string name="action_connect_anyway">Connect anyway</string>
     <string name="preferences_remote_resolution_title">Resolution over PSN</string>
     <string name="preferences_remote_bitrate_title">Bitrate over PSN</string>
+    <string name="preferences_core_engine_title">New streaming engine (experimental)</string>
+    <string name="preferences_core_engine_summary">Uses chiaki-ng 2.0 for streams on your home network. No microphone yet.</string>
     <string name="preferences_log_verbose_title">Verbose Logging</string>
     <string name="preferences_log_verbose_summary">Warning: This logs a LOT! Don\'t enable for regular use.</string>
     <string name="preferences_resolution_title_360p">360p</string>
@@ -168,6 +170,7 @@
     <string name="preferences_rumble_enabled_key">rumble_enabled</string>
     <string name="preferences_motion_enabled_key">motion_enabled</string>
     <string name="preferences_button_haptic_enabled_key">button_haptic_enabled</string>
+    <string name="preferences_core_engine_key">core_engine</string>
     <string name="preferences_log_verbose_key">log_verbose</string>
     <string name="preferences_import_settings_key">import_settings</string>
     <string name="preferences_export_settings_key">export_settings</string>

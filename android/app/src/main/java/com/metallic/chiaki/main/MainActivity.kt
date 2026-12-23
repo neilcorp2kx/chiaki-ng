@@ -30,6 +30,7 @@ import com.metallic.chiaki.common.ext.putRevealExtra
 import com.metallic.chiaki.common.ext.viewModelFactory
 import com.metallic.chiaki.databinding.ActivityMainBinding
 import com.metallic.chiaki.lib.ConnectInfo
+import com.metallic.chiaki.lib.CoreRegistration
 import com.metallic.chiaki.lib.DiscoveryHost
 import com.metallic.chiaki.manualconsole.EditManualConsoleActivity
 import com.metallic.chiaki.regist.RegistActivity
@@ -401,7 +402,8 @@ class MainActivity : AppCompatActivity()
 				val preferences = Preferences(this)
 				val connectInfo = ConnectInfo(host.isPS5, address, registeredHost.rpRegistKey, registeredHost.rpKey, preferences.videoProfile,
 					enableKeyboard = preferences.keyboardEnabled,
-					hapticsRumblePercent = if(host.isPS5) preferences.hapticsRumblePercent else 0)
+					hapticsRumblePercent = if(host.isPS5) preferences.hapticsRumblePercent else 0,
+					core = if(preferences.coreEngine) CoreRegistration(registeredHost.target, registeredHost.serverMac.bytes, registeredHost.rpKeyType) else null)
 				Intent(this, StreamActivity::class.java).let {
 					it.putExtra(StreamActivity.EXTRA_CONNECT_INFO, connectInfo)
 					it.putExtra(StreamActivity.EXTRA_CONSOLE_NAME, host.name)

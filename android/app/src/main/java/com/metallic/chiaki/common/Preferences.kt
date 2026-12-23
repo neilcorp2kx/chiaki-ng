@@ -265,6 +265,12 @@ class Preferences(context: Context)
 		get() = false
 		set(value) { sharedPreferences.edit().putBoolean(keyboardEnabledKey, value).apply() }
 
+	val coreEngineKey get() = resources.getString(R.string.preferences_core_engine_key)
+	/** Stream from the local network with chiaki-ng-core (experimental) */
+	var coreEngine
+		get() = sharedPreferences.getBoolean(coreEngineKey, false)
+		set(value) { sharedPreferences.edit().putBoolean(coreEngineKey, value).apply() }
+
 	val videoFilterStatsKey get() = resources.getString(R.string.preferences_video_filter_stats_key)
 	var videoFilterStats
 		get() = sharedPreferences.getBoolean(videoFilterStatsKey, false)

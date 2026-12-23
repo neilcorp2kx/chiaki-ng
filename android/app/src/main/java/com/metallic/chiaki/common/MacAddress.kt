@@ -36,6 +36,9 @@ class MacAddress(v: Long)
 
 	val value: Long = v and 0xffffffffffff
 
+	/** In the order they are written: the first is the lowest byte of value */
+	val bytes get() = ByteArray(LENGTH) { (value shr (8 * it)).toByte() }
+
 	override fun equals(other: Any?): Boolean =
 		if(other is MacAddress)
 			other.value == value

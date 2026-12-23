@@ -17,6 +17,10 @@
             app:key="@string/preferences_codec_key"
             app:title="@string/preferences_codec_title"
             app:summary="@string/settings_codec_summary" />
+        <SwitchPreference
+            app:key="@string/preferences_core_engine_key"
+            app:title="@string/preferences_core_engine_title"
+            app:summary="@string/preferences_core_engine_summary" />
     </PreferenceCategory>
 
     <PreferenceCategory app:title="@string/settings_group_over_psn">

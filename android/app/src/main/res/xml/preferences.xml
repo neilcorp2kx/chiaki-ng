@@ -68,6 +68,12 @@
             app:icon="@drawable/ic_button_haptic" />
 
         <SwitchPreference
+            app:key="@string/preferences_core_engine_key"
+            app:title="@string/preferences_core_engine_title"
+            app:summary="@string/preferences_core_engine_summary"
+            app:icon="@drawable/ic_log" />
+
+        <SwitchPreference
             app:key="@string/preferences_log_verbose_key"
             app:title="@string/preferences_log_verbose_title"
             app:summary="@string/preferences_log_verbose_summary"

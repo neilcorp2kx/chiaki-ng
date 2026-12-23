@@ -81,11 +81,17 @@ data class ConnectInfo(
 	/** Experimental: the console sends its text fields to the client keyboard (KeyboardEvent) */
 	val enableKeyboard: Boolean = false,
 	/** > 0: connect as a DualSense client and turn haptics into RumbleEvents at this strength (100 = desktop "Normal") */
-	val hapticsRumblePercent: Int = 0
+	val hapticsRumblePercent: Int = 0,
+	/** Stream with chiaki-ng-core instead of the classic library. Ignored for PSN connections. */
+	val core: CoreRegistration? = null
 ): Parcelable
 {
 	val isPsn get() = duid != null
 }
+
+/** What chiaki-ng-core needs to know about a registered console, besides the keys in ConnectInfo */
+@Parcelize
+data class CoreRegistration(val target: Target, val mac: ByteArray, val rpKeyType: Int): Parcelable
 
 /** A console listed for the signed-in PSN account */
 data class PsnDevice(
@@ -147,8 +153,49 @@ private class ChiakiNative
 	}
 }
 
+/** Home streaming on chiaki-ng-core, see android/core. Only built for some ABIs. */
+internal class CoreNative
+{
+	companion object
+	{
+		val isAvailable by lazy {
+			try
+			{
+				System.loadLibrary("chiaki-core-jni")
+				true
+			}
+			catch(e: UnsatisfiedLinkError)
+			{
+				Log.w("Chiaki", "chiaki-core-jni is not available", e)
+				false
+			}
+		}
+		@JvmStatic external fun create(session: Session, logFile: String?, logVerbose: Boolean, host: String, mac: ByteArray,
+			target: Int, rpKeyType: Int, registKey: ByteArray, rpKey: ByteArray,
+			height: Int, fps: Int, bitrate: Int, codec: Int, hapticsRumblePercent: Int): Long
+		@JvmStatic external fun free(ptr: Long)
+		@JvmStatic external fun start(ptr: Long): Boolean
+		@JvmStatic external fun stop(ptr: Long, rest: Boolean)
+		@JvmStatic external fun join(ptr: Long)
+		@JvmStatic external fun setSurface(ptr: Long, surface: Surface?)
+		@JvmStatic external fun setController(ptr: Long, ints: IntArray, motion: FloatArray)
+		@JvmStatic external fun setLoginPin(ptr: Long, pin: String)
+		@JvmStatic external fun stats(ptr: Long): DoubleArray
+		@JvmStatic external fun logInfo(message: String)
+	}
+}
+
+/** Whether ConnectInfo.core can be used on this device */
+val isCoreEngineAvailable get() = CoreNative.isAvailable
+
 class ErrorCode(val value: Int)
 {
+	companion object
+	{
+		internal val SUCCESS get() = ErrorCode(0)
+		internal val UNKNOWN get() = ErrorCode(1) // CHIAKI_ERR_UNKNOWN
+	}
+
 	override fun toString() = ChiakiNative.errorCodeToString(value)
 	var isSuccess = value == 0
 }
@@ -398,27 +445,68 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean)
 	}
 
 	private var nativePtr: Long
+	/** Which library nativePtr belongs to */
+	private val isCore = connectInfo.core != null && !connectInfo.isPsn && CoreNative.isAvailable
 	var eventCallback: ((event: Event) -> Unit)? = null
 
 	init
 	{
-		val result = ChiakiNative.CreateResult(0, 0)
-		ChiakiNative.sessionCreate(result, connectInfo, logFile, logVerbose, this)
-		val errorCode = ErrorCode(result.errorCode)
-		if(!errorCode.isSuccess)
-			throw CreateError(errorCode)
-		nativePtr = result.ptr
+		if(isCore)
+		{
+			val core = connectInfo.core!!
+			val profile = connectInfo.videoProfile
+			nativePtr = CoreNative.create(this, logFile, logVerbose, connectInfo.host, core.mac, core.target.value, core.rpKeyType,
+				connectInfo.registKey, connectInfo.morning, profile.height, profile.maxFPS, profile.bitrate, profile.codec.value,
+				connectInfo.hapticsRumblePercent)
+			if(nativePtr == 0L)
+				throw CreateError(ErrorCode.UNKNOWN)
+		}
+		else
+		{
+			val result = ChiakiNative.CreateResult(0, 0)
+			ChiakiNative.sessionCreate(result, connectInfo, logFile, logVerbose, this)
+			val errorCode = ErrorCode(result.errorCode)
+			if(!errorCode.isSuccess)
+				throw CreateError(errorCode)
+			nativePtr = result.ptr
+		}
 	}
 
-	fun start() = ErrorCode(ChiakiNative.sessionStart(nativePtr))
-	fun stop() = ErrorCode(ChiakiNative.sessionStop(nativePtr))
+	fun start(): ErrorCode
+	{
+		if(!isCore)
+			return ErrorCode(ChiakiNative.sessionStart(nativePtr))
+		if(!CoreNative.start(nativePtr))
+		{
+			// There is no quit event for this
+			dispose()
+			throw CreateError(ErrorCode.UNKNOWN)
+		}
+		return ErrorCode.SUCCESS
+	}
+
+	fun stop(): ErrorCode
+	{
+		if(!isCore)
+			return ErrorCode(ChiakiNative.sessionStop(nativePtr))
+		CoreNative.stop(nativePtr, false)
+		return ErrorCode.SUCCESS
+	}
 
 	fun dispose()
 	{
 		if(nativePtr == 0L)
 			return
-		ChiakiNative.sessionJoin(nativePtr)
-		ChiakiNative.sessionFree(nativePtr)
+		if(isCore)
+		{
+			CoreNative.join(nativePtr)
+			CoreNative.free(nativePtr)
+		}
+		else
+		{
+			ChiakiNative.sessionJoin(nativePtr)
+			ChiakiNative.sessionFree(nativePtr)
+		}
 		nativePtr = 0L
 	}
 
@@ -473,15 +561,21 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean)
 	}
 
 	/** Unmutes (capture + send) or mutes the microphone. Needs RECORD_AUDIO. Returns false if capture failed. */
-	fun setMicrophone(enabled: Boolean) = ChiakiNative.sessionSetMicrophone(nativePtr, enabled)
+	fun setMicrophone(enabled: Boolean) = !isCore && ChiakiNative.sessionSetMicrophone(nativePtr, enabled) // not on chiaki-ng-core yet
 
 	/** Puts the console into rest mode */
-	fun gotoBed() = ErrorCode(ChiakiNative.sessionGotoBed(nativePtr))
+	fun gotoBed(): ErrorCode
+	{
+		if(!isCore)
+			return ErrorCode(ChiakiNative.sessionGotoBed(nativePtr))
+		CoreNative.stop(nativePtr, true)
+		return ErrorCode.SUCCESS
+	}
 	/** Adds a line to the session log */
-	fun logInfo(message: String) = ChiakiNative.sessionLogInfo(nativePtr, message)
-	fun keyboardSetText(text: String) = ErrorCode(ChiakiNative.sessionKeyboardSetText(nativePtr, text))
-	fun keyboardAccept() = ErrorCode(ChiakiNative.sessionKeyboardAccept(nativePtr))
-	fun keyboardReject() = ErrorCode(ChiakiNative.sessionKeyboardReject(nativePtr))
+	fun logInfo(message: String) = if(isCore) CoreNative.logInfo(message) else ChiakiNative.sessionLogInfo(nativePtr, message)
+	fun keyboardSetText(text: String) = if(isCore) ErrorCode.UNKNOWN else ErrorCode(ChiakiNative.sessionKeyboardSetText(nativePtr, text))
+	fun keyboardAccept() = if(isCore) ErrorCode.UNKNOWN else ErrorCode(ChiakiNative.sessionKeyboardAccept(nativePtr))
+	fun keyboardReject() = if(isCore) ErrorCode.UNKNOWN else ErrorCode(ChiakiNative.sessionKeyboardReject(nativePtr))
 
 	/** Live numbers from the stream, read from any thread */
 	data class Stats(val bitrateMbps: Double, val packetLoss: Double, val rttMs: Double, val framesRendered: Long)
@@ -491,23 +585,40 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean)
 		val ptr = nativePtr
 		if(ptr == 0L)
 			return null
-		val s = ChiakiNative.sessionGetStats(ptr)
+		val s = if(isCore) CoreNative.stats(ptr) else ChiakiNative.sessionGetStats(ptr)
 		return Stats(s[0], s[1], s[2], s[3].toLong())
 	}
 
 	fun setSurface(surface: Surface?)
 	{
-		ChiakiNative.sessionSetSurface(nativePtr, surface)
+		if(isCore)
+			CoreNative.setSurface(nativePtr, surface)
+		else
+			ChiakiNative.sessionSetSurface(nativePtr, surface)
 	}
 
 	fun setControllerState(controllerState: ControllerState)
 	{
-		ChiakiNative.sessionSetControllerState(nativePtr, controllerState)
+		if(!isCore)
+		{
+			ChiakiNative.sessionSetControllerState(nativePtr, controllerState)
+			return
+		}
+		val s = controllerState
+		val (t0, t1) = s.touches
+		CoreNative.setController(nativePtr,
+			intArrayOf(s.buttons.toInt(), s.l2State.toInt(), s.r2State.toInt(),
+				s.leftX.toInt(), s.leftY.toInt(), s.rightX.toInt(), s.rightY.toInt(),
+				t0.id.toInt(), t0.x.toInt(), t0.y.toInt(), t1.id.toInt(), t1.x.toInt(), t1.y.toInt()),
+			floatArrayOf(s.gyroX, s.gyroY, s.gyroZ, s.accelX, s.accelY, s.accelZ, s.orientX, s.orientY, s.orientZ, s.orientW))
 	}
 
 	fun setLoginPin(pin: String)
 	{
-		ChiakiNative.sessionSetLoginPin(nativePtr, pin)
+		if(isCore)
+			CoreNative.setLoginPin(nativePtr, pin)
+		else
+			ChiakiNative.sessionSetLoginPin(nativePtr, pin)
 	}
 }
 

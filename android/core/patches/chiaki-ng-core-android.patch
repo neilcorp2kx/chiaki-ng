@@ -1,0 +1,95 @@
+diff --git a/src/core/psn/rest/kamaji/kamaji_client.cpp b/src/core/psn/rest/kamaji/kamaji_client.cpp
+index 74403c7..9a854c3 100644
+--- a/src/core/psn/rest/kamaji/kamaji_client.cpp
++++ b/src/core/psn/rest/kamaji/kamaji_client.cpp
+@@ -1,3 +1,4 @@
++#include "src/core/utils/text/parse_number_probe.hpp"
+ #include "src/core/psn/rest/kamaji/kamaji_client.hpp"
+ 
+ #include "src/core/net/transport/http/status.hpp"
+@@ -134,7 +135,7 @@ auto KamajiClient::preview_of(const net::http::Response& response)
+       return unexpected(StoreError{StoreError::Reason::malformed, status});
+     const auto* end = price->data() + price->size();
+     const auto [parsed_end, error] =
+-        std::from_chars(price->data(), end, amount);
++        ::libchiaking::text::parse_number(price->data(), end, amount);
+     if (error != std::errc{} || parsed_end != end)
+       return unexpected(StoreError{StoreError::Reason::malformed, status});
+   }
+diff --git a/src/core/utils/json/ps_reply.hpp b/src/core/utils/json/ps_reply.hpp
+index 55d0e10..397a129 100644
+--- a/src/core/utils/json/ps_reply.hpp
++++ b/src/core/utils/json/ps_reply.hpp
+@@ -6,6 +6,7 @@
+ /// Also teaches glaze to read and write SecretString without passing the
+ /// secret through a plain string.
+ #pragma once
++#include "src/core/utils/text/parse_number_probe.hpp"
+ 
+ #include <libchiaking/detail/expected.hpp>
+ #include <libchiaking/detail/secret_string.hpp>
+@@ -112,7 +113,7 @@ class LenientNumber {
+       -> std::optional<LenientNumber> {
+     Number parsed{};
+     const auto* last = text.data() + text.size();
+-    const auto [stop, failed] = std::from_chars(text.data(), last, parsed);
++    const auto [stop, failed] = ::libchiaking::text::parse_number(text.data(), last, parsed);
+     if (text.empty() || failed != std::errc{} || stop != last)
+       return std::nullopt;
+     return LenientNumber{parsed};
+diff --git a/src/core/utils/text/parse_number_probe.hpp b/src/core/utils/text/parse_number_probe.hpp
+new file mode 100644
+index 0000000..3c73162
+--- /dev/null
++++ b/src/core/utils/text/parse_number_probe.hpp
+@@ -0,0 +1,27 @@
++#pragma once
++#include <cerrno>
++#include <charconv>
++#include <cmath>
++#include <cstdlib>
++#include <string>
++#include <type_traits>
++namespace libchiaking::text {
++template <typename Number>
++auto parse_number(const char* first, const char* last, Number& out) noexcept
++    -> std::from_chars_result {
++  if constexpr (std::is_floating_point_v<Number>) {
++    if (first == last || !(*first == '-' || (*first >= '0' && *first <= '9')))
++      return {first, std::errc::invalid_argument};
++    const std::string copy(first, last);
++    char* end = nullptr;
++    errno = 0;
++    const double value = std::strtod(copy.c_str(), &end);
++    if (end == copy.c_str()) return {first, std::errc::invalid_argument};
++    if (errno == ERANGE) return {first + (end - copy.c_str()), std::errc::result_out_of_range};
++    out = static_cast<Number>(value);
++    return {first + (end - copy.c_str()), std::errc{}};
++  } else {
++    return std::from_chars(first, last, out);
++  }
++}
++}  // namespace libchiaking::text
+diff --git a/src/platform/random/posix.cpp b/src/platform/random/posix.cpp
+index 319e9cb..7f0c754 100644
+--- a/src/platform/random/posix.cpp
++++ b/src/platform/random/posix.cpp
+@@ -8,6 +8,7 @@
+ 
+ #include <sys/random.h>
+ 
++#include <stdlib.h>
+ #include <unistd.h>
+ 
+ namespace libchiaking::platform {
+@@ -16,9 +17,7 @@ auto SystemSecureRandom::fill_bytes(std::span<std::byte> output)
+   constexpr std::size_t max_chunk = 256;
+   while (!output.empty()) {
+     const auto chunk = output.first(std::min(output.size(), max_chunk));
+-    if (::getentropy(chunk.data(), chunk.size()) != 0)
+-      return unexpected(errno == ENOMEM ? PlatformError::out_of_memory
+-                                        : PlatformError::io_failure);
++    ::arc4random_buf(chunk.data(), chunk.size());
+     output = output.subspan(chunk.size());
+   }
+   return Expected<void, PlatformError>{};
