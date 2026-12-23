@@ -535,7 +535,7 @@ private:
 	struct Internet
 	{
 		Internet(platform::DefaultPlatform &stock, std::vector<std::byte> certificates)
-			: http(stock.http(), certificates), websocket(stock.websocket(), std::move(certificates)), network(stock.network()),
+			: http(stock.http(), certificates), websocket(stock.websocket(), std::move(certificates)), network(stock.network(), stock.clock()),
 			factory(platform::PlatformProviders{
 				.threading = &stock.threading(), .clock = &stock.clock(), .wall_clock = &stock.wall_clock(),
 				.random = &stock.random(), .network = &network, .crypto = &stock.crypto(), .http = &http,
@@ -709,10 +709,17 @@ private:
 	}
 	void on_connect_progress(const play::ConnectProgress &progress) override
 	{
-		if(progress.step == last_step_)
+		if(progress.step == last_step_ && progress.attempt == last_attempt_)
 			return;
 		last_step_ = progress.step;
-		if(const char *text = internet_ ? internet_status_text(progress.step) : status_text(progress.step))
+		last_attempt_ = progress.attempt;
+		const char *text = internet_ ? internet_status_text(progress.step) : status_text(progress.step);
+		if(!text)
+			return;
+		// The core starts over by itself: say so, as the steps begin again
+		if(progress.attempt > 1)
+			java_.status((std::string{text} + "\nTry " + std::to_string(progress.attempt)).c_str());
+		else
 			java_.status(text);
 	}
 	void on_launch_progress(const play::LaunchProgress &progress) override
@@ -770,6 +777,7 @@ private:
 	AudioPlayer audio_;
 	VideoDecoder video_;
 	std::optional<play::ConnectStep> last_step_;
+	uint32_t last_attempt_ = 1;
 	std::string last_launch_status_;
 	/// Written once by start(), or by starter_. Others use live_, which is set after it.
 	std::shared_ptr<play::Session> session_;
