@@ -1,3 +1,36 @@
+diff --git a/src/core/psn/auth/auth_error.hpp b/src/core/psn/auth/auth_error.hpp
+index 741205e..9406640 100644
+--- a/src/core/psn/auth/auth_error.hpp
++++ b/src/core/psn/auth/auth_error.hpp
+@@ -68,19 +68,24 @@ class AuthError {
+   /// @brief Tells whether the failure means PSN no longer accepts the NPSSO,
+   /// so the user must sign in again.
+   ///
+-  /// @return True for refused, rejected and invalid_npsso.
++  /// A 400 is about the request, not the NPSSO: PSN answers it when it no
++  /// longer knows the client id (`unauthorized_client`), whoever asks. An NPSSO
++  /// it does not accept is answered with a redirect that carries an error.
++  ///
++  /// @return True for refused, invalid_npsso and any rejected but a 400.
+   constexpr auto refuses_npsso() const noexcept -> bool {
+     return kind_ == AuthErrorKind::refused ||
+-           kind_ == AuthErrorKind::rejected ||
++           (kind_ == AuthErrorKind::rejected && http_status_ != 400) ||
+            kind_ == AuthErrorKind::invalid_npsso;
+   }
+ 
+   /// @brief Tells whether the authorisation server answered and said no, as
+   /// opposed to not being reached.
+   ///
+-  /// @return True when refuses_npsso() is, and for malformed.
++  /// @return True when refuses_npsso() is, and for rejected and malformed.
+   constexpr auto denied() const noexcept -> bool {
+-    return refuses_npsso() || kind_ == AuthErrorKind::malformed;
++    return refuses_npsso() || kind_ == AuthErrorKind::rejected ||
++           kind_ == AuthErrorKind::malformed;
+   }
+ 
+   /// @brief Names the kind for logs.
 diff --git a/src/core/psn/rest/kamaji/kamaji_client.cpp b/src/core/psn/rest/kamaji/kamaji_client.cpp
 index 74403c7..9a854c3 100644
 --- a/src/core/psn/rest/kamaji/kamaji_client.cpp
@@ -16,6 +49,44 @@ index 74403c7..9a854c3 100644
      if (error != std::errc{} || parsed_end != end)
        return unexpected(StoreError{StoreError::Reason::malformed, status});
    }
+diff --git a/src/core/users/adapters/authorisation_refusal.hpp b/src/core/users/adapters/authorisation_refusal.hpp
+index 0cbf6cf..8541eae 100644
+--- a/src/core/users/adapters/authorisation_refusal.hpp
++++ b/src/core/users/adapters/authorisation_refusal.hpp
+@@ -53,8 +53,8 @@ class AuthorisationRefusal {
+   ///
+   /// @param error The failure to judge.
+   /// @return True when PSN refused the request or the NPSSO outright, or
+-  ///     rejected it with a status other than a 5xx server error; false for
+-  ///     transport failures, server errors, cancellation and the rest, which
++  ///     rejected it with a status other than 400 or a 5xx server error; false
++  ///     for transport failures, server errors, cancellation and the rest, which
+   ///     may pass if tried again.
+   static auto expires_sign_in(const psn::auth::AuthError& error) noexcept
+       -> bool {
+@@ -63,7 +63,8 @@ class AuthorisationRefusal {
+       case psn::auth::AuthErrorKind::invalid_npsso:
+         return true;
+       case psn::auth::AuthErrorKind::rejected:
+-        return !net::HttpStatus{error.http_status()}.is_server_error();
++        return error.refuses_npsso() &&
++               !net::HttpStatus{error.http_status()}.is_server_error();
+       default:
+         break;
+     }
+diff --git a/src/core/users/ports/authorised_request.cpp b/src/core/users/ports/authorised_request.cpp
+index 3ab46dc..db0f09f 100644
+--- a/src/core/users/ports/authorised_request.cpp
++++ b/src/core/users/ports/authorised_request.cpp
+@@ -43,6 +43,8 @@ auto AuthorisedRequest::unanswered(const psn::auth::AuthError& error)
+     case psn::auth::AuthErrorKind::refused:
+     case psn::auth::AuthErrorKind::rejected:
+     case psn::auth::AuthErrorKind::invalid_npsso:
++      if (!error.refuses_npsso())
++        return {Reason::rejected, error.http_status()};
+       user_.refuse_sign_in();
+       return {Reason::sign_in_expired, error.http_status()};
+     case psn::auth::AuthErrorKind::malformed:
 diff --git a/src/core/utils/json/ps_reply.hpp b/src/core/utils/json/ps_reply.hpp
 index 55d0e10..397a129 100644
 --- a/src/core/utils/json/ps_reply.hpp
@@ -93,3 +164,15 @@ index 319e9cb..7f0c754 100644
      output = output.subspan(chunk.size());
    }
    return Expected<void, PlatformError>{};
+diff --git a/tests/unit/core/psn/auth/authorize_reply_status_tests.cpp b/tests/unit/core/psn/auth/authorize_reply_status_tests.cpp
+index cfa77bf..efa3aec 100644
+--- a/tests/unit/core/psn/auth/authorize_reply_status_tests.cpp
++++ b/tests/unit/core/psn/auth/authorize_reply_status_tests.cpp
+@@ -29,6 +29,7 @@ TEST_F(AuthorizeReplyStatus, IsRejectedForAClientErrorOrANonRedirect) {
+   EXPECT_EQ(refused.error().kind(), AuthErrorKind::rejected);
+   EXPECT_EQ(refused.error().http_status(), 400);
+   EXPECT_TRUE(refused.error().denied());
++  EXPECT_FALSE(refused.error().refuses_npsso());
+   AuthRig forbidden;
+   EXPECT_EQ(AuthRig::kind_of(forbidden.token(Reply{403, ""})),
+             AuthErrorKind::rejected);

@@ -87,30 +87,49 @@ static std::string check(platform::DefaultPlatform &stock, const users::Npsso &n
 		: std::format("PlayStation Plus: could not be read (reason {}, HTTP {})\n",
 			static_cast<int>(membership.error().reason), membership.error().http_status);
 
-	const auto access = library->catalog().cloud_access_of(player);
-	drain_log(stock);
-	if(!access)
-		report += std::format("PS5 cloud streaming: could not be checked (reason {}, HTTP {})\n",
-			static_cast<int>(access.error().reason()), access.error().http_status());
-	else
-	{
-		static constexpr const char *names[] = {"available", "sign-in expired", "access rejected", "not available in your region", "unavailable"};
-		report += std::format("PS5 cloud streaming: {}\n", names[static_cast<size_t>(access->availability())]);
-	}
-
+	// Not cloud_access_of(): it only asks the older PS4 service, whose client id PSN no longer accepts.
 	const auto games = library->catalog().process_library_and_list(player);
 	drain_log(stock);
 	if(!games)
-		return report + std::format("Games: could not be listed (reason {}, HTTP {})",
-			static_cast<int>(games.error().reason()), games.error().http_status());
+	{
+		const auto &cause = games.error().cause();
+		return report + std::format("Games: could not be listed (reason {}, cause {}, HTTP {})", static_cast<int>(games.error().reason()),
+			cause ? static_cast<int>(cause->reason) : -1, games.error().http_status());
+	}
 	const auto visible = games.value()->visible();
-	size_t owned = 0;
-	for(const auto &game : visible)
-		owned += game.is_owned();
-	report += std::format("Games you can stream: {} ({} owned)\n", visible.size(), owned);
+	const auto on_ps5_cloud = [](const catalog::MyGame &game) { return game.title().service() == catalog::ServiceGeneration::ps5_cloud; };
+	const auto ps5 = std::ranges::count_if(visible, on_ps5_cloud);
+	const auto owned = std::ranges::count_if(visible, &catalog::MyGame::is_owned);
+	report += std::format("Games listed: {} ({} on PS5 cloud streaming, {} owned)\n", visible.size(), ps5, owned);
+
+	// Everything that is checked before a stream, for one PS5 game: an owned one if there is one. No server is asked for.
+	auto game = std::ranges::find_if(visible, [&](const auto &g) { return on_ps5_cloud(g) && g.is_owned() && !g.is_bundle(); });
+	if(game == visible.end())
+		game = std::ranges::find_if(visible, [&](const auto &g) { return on_ps5_cloud(g) && g.plays_through_subscription() && !g.is_bundle(); });
+	std::string names;
+	if(game != visible.end())
+	{
+		const auto verdict = library->catalog().clear_for_launch(player, game->product_id());
+		drain_log(stock);
+		if(verdict.is_allowed())
+			report += "Start check for one PS5 game: OK\n";
+		else
+		{
+			static constexpr const char *kinds[] = {"not listed", "hidden", "must be bought", "must be added to the library", "needs Premium",
+				"refused before by the service", "not streamable", "not announced", "not released", "no trusted clock", "a check failed",
+				"invalid title", "title taken down", "streaming unavailable", "purchase needed", "unexpected entitlement", "a bundle"};
+			const auto &refusal = *verdict.refusal();
+			const auto cause = refusal.cause();
+			report += std::format("Start check for one PS5 game: {}", kinds[static_cast<size_t>(refusal.kind())]);
+			if(cause)
+				report += std::format(" (reason {}, HTTP {})", static_cast<int>(cause->reason()), cause->http_status());
+			report += "\n";
+		}
+		names += std::format("- {} (checked)\n", game->title().name());
+	}
 	for(size_t i = 0; i < visible.size() && i < 10; i++)
-		report += std::format("- {}\n", visible[i].title().name());
-	return report;
+		names += std::format("- {}\n", visible[i].title().name());
+	return report + names;
 }
 
 /// Blocks for the network. Returns the report as UTF-8.
