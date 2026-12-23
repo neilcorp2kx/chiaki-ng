@@ -16,7 +16,8 @@ std::shared_ptr<oboe::AudioStream> MicrophoneInput::open()
 	std::shared_ptr<oboe::AudioStream> stream;
 	oboe::AudioStreamBuilder builder;
 	builder.setDirection(oboe::Direction::Input)
-		->setPerformanceMode(oboe::PerformanceMode::LowLatency)
+		// Not the low latency mode: Android adds no echo cancellation to its fastest path (MMAP).
+		->setPerformanceMode(oboe::PerformanceMode::None)
 		->setSharingMode(oboe::SharingMode::Shared)
 		->setFormat(oboe::AudioFormat::I16)
 		->setFormatConversionAllowed(true)
