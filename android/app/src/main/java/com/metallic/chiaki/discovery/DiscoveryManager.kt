@@ -4,6 +4,7 @@ package com.metallic.chiaki.discovery
 
 import android.util.Log
 import com.metallic.chiaki.common.MacAddress
+import com.metallic.chiaki.common.RegisteredHost
 import com.metallic.chiaki.common.ext.hexToByteArray
 import com.metallic.chiaki.lib.CreateError
 import com.metallic.chiaki.lib.DiscoveryHost
@@ -21,6 +22,12 @@ val DiscoveryHost.serverMac get() = this.hostId?.hexToByteArray()?.let {
 	else
 		null
 }
+
+/**
+ * The registration of a console found on the local network. Never matched by name: anything on the
+ * network can announce a name, and connecting sends it the registration key.
+ */
+fun List<RegisteredHost>.registrationOf(host: DiscoveryHost) = host.serverMac?.let { mac -> lastOrNull { it.serverMac == mac } }
 
 class DiscoveryManager
 {

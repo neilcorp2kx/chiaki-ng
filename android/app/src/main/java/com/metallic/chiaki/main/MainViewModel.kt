@@ -7,7 +7,7 @@ import androidx.lifecycle.asLiveData
 import androidx.lifecycle.viewModelScope
 import com.metallic.chiaki.common.*
 import com.metallic.chiaki.discovery.DiscoveryManager
-import com.metallic.chiaki.discovery.serverMac
+import com.metallic.chiaki.discovery.registrationOf
 import kotlinx.coroutines.Dispatchers
 import android.util.Log
 import androidx.lifecycle.LiveData
@@ -78,14 +78,11 @@ class MainViewModel(val database: AppDatabase, val preferences: Preferences, val
 			discoveryManager.discoveredHosts,
 			psnDevices
 		) { manualHosts, registeredHosts, discoveredHosts, psnDevices ->
-			val macRegisteredHosts = registeredHosts.associateBy { it.serverMac }
 			val idRegisteredHosts = registeredHosts.associateBy { it.id }
 			val nicknameRegisteredHosts = registeredHosts.associateBy { it.serverNickname }
 			val discoveredNames = discoveredHosts.mapNotNull { it.hostName }.toSet()
 			discoveredHosts.map {
-				// Fall back to the console name, e.g. for a registration without the console's MAC.
-				DiscoveredDisplayHost(it.serverMac?.let { mac -> macRegisteredHosts[mac] }
-					?: it.hostName?.let { name -> nicknameRegisteredHosts[name] }, it)
+				DiscoveredDisplayHost(registeredHosts.registrationOf(it), it)
 			} +
 			// Like the desktop GUI: a console found on the local network is used directly instead of over PSN.
 			psnDevices.filter { it.name !in discoveredNames }.map {
