@@ -46,6 +46,9 @@ void Demo::run(const std::string &path)
 	description.profiles.push_back({.width = 1280, .height = 720, .header = header});
 	link_.progress(play::ConnectStep::requesting_session);
 	link_.progress(play::ConnectStep::starting_stream);
+	// Like a console: an instant connection hides what goes wrong while the app is still connecting
+	for(int i = 0; i < 15 && !stop_; i++)
+		std::this_thread::sleep_for(std::chrono::milliseconds(100));
 	link_.connect();
 	link_.describe(description);
 

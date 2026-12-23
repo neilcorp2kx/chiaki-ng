@@ -152,6 +152,15 @@ class StreamSession(
 		}
 	}
 
+	/** Runs on the main thread, unless the session was stopped or replaced meanwhile: its state is not ours any more. */
+	private fun postIfCurrent(session: Session, block: () -> Unit)
+	{
+		mainHandler.post {
+			if(this.session === session)
+				block()
+		}
+	}
+
 	private fun eventCallback(session: Session, event: Event)
 	{
 		when(event)
@@ -159,7 +168,7 @@ class StreamSession(
 			is ConnectedEvent ->
 			{
 				psnRetried = false
-				_state.postValue(StreamStateConnected)
+				postIfCurrent(session) { _state.value = StreamStateConnected }
 			}
 			is SessionRegistEvent ->
 			{
@@ -195,22 +204,15 @@ class StreamSession(
 					}
 					return
 				}
-				_state.postValue(
-					StreamStateQuit(
-						event.reason,
-						event.reasonString
-					)
-				)
+				postIfCurrent(session) { _state.value = StreamStateQuit(event.reason, event.reasonString) }
 			}
-			is LoginPinRequestEvent -> _state.postValue(
-				StreamStateLoginPinRequest(
-					event.pinIncorrect
-				)
-			)
+			is LoginPinRequestEvent -> postIfCurrent(session) {
+				_state.value = StreamStateLoginPinRequest(event.pinIncorrect)
+			}
 			is RumbleEvent -> _rumbleState.postValue(event)
 			is KeyboardEvent -> _keyboardEvent.postValue(event)
 			is LedColorEvent, is PlayerIndexEvent -> _lightState.postValue(event)
-			is StatusEvent -> _status.postValue(event.status)
+			is StatusEvent -> postIfCurrent(session) { _status.value = event.status }
 		}
 	}
 
