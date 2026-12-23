@@ -158,6 +158,9 @@ class StreamActivity : AppCompatActivity()
 		}
 
 		WindowCompat.setDecorFitsSystemWindows(window, false)
+		if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+			// Otherwise Android holds input back until the next screen refresh
+			binding.root.requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_JOYSTICK or InputDevice.SOURCE_CLASS_POINTER)
 		insetsController = WindowCompat.getInsetsController(window, window.decorView)
 		insetsController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
 
@@ -355,6 +358,7 @@ class StreamActivity : AppCompatActivity()
 	private var connectScreenShown = true
 
 	private lateinit var autoReconnect: AutoReconnect
+	private val lowLatencyWifi by lazy { LowLatencyWifi(this) }
 
 	/** The stream menu was opened with the menu button and stays until closed */
 	private var menuOpen = false
@@ -699,6 +703,7 @@ class StreamActivity : AppCompatActivity()
 	/** Runs while the stream is visible (StreamVisibilityObserver), so a dialog over it only pauses the activity */
 	private fun startStreaming()
 	{
+		lowLatencyWifi.acquire()
 		filterRenderer?.let { binding.filterSurfaceView.onResume() }
 		if(pretendConnected)
 			// After the session's own (idle) state has been delivered on start
@@ -717,6 +722,7 @@ class StreamActivity : AppCompatActivity()
 
 	private fun stopStreaming()
 	{
+		lowLatencyWifi.release()
 		pictureKeeper?.stop()
 		uiVisibilityHandler.removeCallbacks(statsRunnable)
 		autoReconnect.cancel()
