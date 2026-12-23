@@ -121,6 +121,7 @@
     <string name="preferences_remote_resolution_title">Resolution over PSN</string>
     <string name="preferences_remote_bitrate_title">Bitrate over PSN</string>
     <string name="preferences_core_engine_title">New streaming engine (experimental)</string>
+    <string name="preferences_core_engine_missing">Not included in this version of the app for this device.</string>
     <string name="preferences_core_engine_summary">Uses chiaki-ng 2.0 for streams at home and over PSN.</string>
     <string name="preferences_log_verbose_title">Verbose Logging</string>
     <string name="preferences_log_verbose_summary">Warning: This logs a LOT! Don\'t enable for regular use.</string>

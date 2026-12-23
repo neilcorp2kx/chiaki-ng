@@ -14,6 +14,7 @@ import kotlinx.coroutines.launch
 import androidx.preference.*
 import com.metallic.chiaki.cloud.CloudAccount
 import com.metallic.chiaki.R
+import com.metallic.chiaki.lib.isCoreEngineAvailable
 import com.metallic.chiaki.common.Preferences
 import com.metallic.chiaki.common.PsnAccount
 import com.metallic.chiaki.regist.PsnLoginActivity
@@ -271,6 +272,12 @@ class SettingsFragment: PreferenceFragmentCompat(), TitleFragment
 				true
 			}
 		}
+
+		if(!isCoreEngineAvailable)
+			preferenceScreen.findPreference<Preference>(getString(R.string.preferences_core_engine_key))?.let {
+				it.isEnabled = false
+				it.setSummary(R.string.preferences_core_engine_missing)
+			}
 
 		preferenceScreen.findPreference<ListPreference>(getString(R.string.preferences_resolution_key))?.let {
 			it.entryValues = Preferences.resolutionAll.map { res -> res.value }.toTypedArray()

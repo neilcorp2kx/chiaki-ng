@@ -126,10 +126,14 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 		binding.tilesScrollView.clipToPadding = wide && !column
 		binding.tilesLayout.orientation = if(column) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
 		binding.heroNameTextView.textSize = if(column) 68f else 48f
+		scrolledTo = null
 		layoutTiles()
 	}
 
 	private fun dp(value: Int) = (value * activity.resources.displayMetrics.density).toInt()
+
+	/** The chip the row was last scrolled to */
+	private var scrolledTo: View? = null
 
 	private fun layoutTiles()
 	{
@@ -215,7 +219,7 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 	{
 		items = hosts.map { it to statusOf(it) }
 		// One chip per console, then the add button
-		var added = false
+		val oldCount = tiles.size
 		while(tiles.size < items.size)
 		{
 			val tile = ConsoleChipView(activity)
@@ -225,11 +229,10 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 				tile.isFocusedByDefault = true
 			tiles += tile
 			binding.tilesLayout.addView(tile, tiles.size - 1)
-			added = true
 		}
 		while(tiles.size > items.size)
 			binding.tilesLayout.removeView(tiles.removeAt(tiles.size - 1))
-		if(added)
+		if(tiles.size != oldCount)
 			layoutTiles()
 		arrangeForSize()
 		items.forEachIndexed { i, (_, status) ->
@@ -271,7 +274,10 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 		val all = tiles + extraTiles
 		val index = chosenIndex.coerceIn(all.indices)
 		all.forEachIndexed { i, tile -> tile.chosen = i == index }
-		all.getOrNull(index)?.let { tile ->
+		// Only when another chip is chosen: the player may have scrolled the row
+		val shownTile = all.getOrNull(index)
+		if(shownTile !== scrolledTo) shownTile?.let { tile ->
+			scrolledTo = tile
 			binding.tilesScrollView.post {
 				binding.tilesScrollView.smoothScrollTo((tile.left - dp(48)).coerceAtLeast(0), 0)
 			}
