@@ -16,6 +16,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.view.ScrollingView
 import androidx.preference.PreferenceManager
+import com.metallic.chiaki.R
 import com.metallic.chiaki.lib.Codec
 import com.metallic.chiaki.lib.ConnectVideoProfile
 import com.metallic.chiaki.manualconsole.EditManualConsoleActivity
@@ -72,7 +73,8 @@ class ScreenLayoutTest(private val look: String, private val screen: String, pri
 		private val SIZES = mapOf(
 			"folded" to "w411dp-h960dp-port-420dpi",
 			"unfolded" to "w752dp-h834dp-port-420dpi",
-			"landscape" to "w915dp-h411dp-land-420dpi")
+			"landscape" to "w915dp-h411dp-land-420dpi",
+			"small landscape" to "w780dp-h360dp-land-420dpi")
 
 		@JvmStatic
 		@ParameterizedRobolectricTestRunner.Parameters(name = "{0} {1} {2} text {3}")
@@ -107,6 +109,10 @@ class ScreenLayoutTest(private val look: String, private val screen: String, pri
 
 		val problems = mutableListOf<String>()
 		check(root, root, problems)
+		val most = if(size == "small landscape" && text > 1f) 0.7f else 0.5f
+		root.findViewById<View>(R.id.sheetScrollView)?.takeIf { root.width > root.height && it.height > root.height * most }?.let {
+			problems += "The stream menu covers ${it.height * 100 / root.height}% of the picture"
+		}
 		assertTrue("$name:\n" + problems.joinToString("\n"), problems.isEmpty())
 	}
 

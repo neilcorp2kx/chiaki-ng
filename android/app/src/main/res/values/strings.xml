@@ -380,6 +380,7 @@
     <string name="stream_quality_lost">%.1f%% lost</string>
     <string name="stream_quality_delay">Delay over the last minute</string>
     <string name="stream_quality_delay_highest">Delay over the last minute, highest %d\u00A0ms</string>
+    <string name="stream_quality_highest">Highest delay %d ms</string>
     <string name="stream_arrange_controls">Arrange controls</string>
     <string name="controls_arrange_hint">Drag a control to move it. Pinch, or use Smaller and Larger, to resize it.</string>
     <string name="controls_smaller">Smaller</string>

@@ -10,6 +10,7 @@ import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isGone
@@ -45,6 +46,8 @@ class StreamMenuSheet(context: Context, parent: ViewGroup)
 	private var wide: Boolean? = null
 	private var low: Boolean? = null
 	private var evenActions: Boolean? = null
+	private var edges = Insets.NONE
+	private var delays: List<Float> = emptyList()
 
 	init
 	{
@@ -75,7 +78,8 @@ class StreamMenuSheet(context: Context, parent: ViewGroup)
 		binding.sheetScrollView.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> if(open) onTopChanged(v.top) }
 		ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
 			val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.systemBars())
-			binding.sheetLayout.setPadding(dp(20) + cutout.left, dp(20), dp(20) + cutout.right, dp(24) + cutout.bottom)
+			edges = cutout
+			padSheet()
 			insets
 		}
 		arrange(wide = false, low = false, evenActions = true)
@@ -95,6 +99,9 @@ class StreamMenuSheet(context: Context, parent: ViewGroup)
 		binding.pictureTile.isChecked = transformMode != TransformMode.FIT
 	}
 
+	private fun padSheet() = binding.sheetLayout.setPadding(dp(20) + edges.left, dp(if(low == true) 12 else 20),
+		dp(20) + edges.right, dp(if(low == true) 12 else 24) + edges.bottom)
+
 	/** With large text the longer label does not fit in half the width */
 	private fun actionsFitEvenly(): Boolean
 	{
@@ -103,7 +110,7 @@ class StreamMenuSheet(context: Context, parent: ViewGroup)
 		return listOf(binding.arrangeButton, binding.leaveButton).all { it.paint.measureText(it.text.toString()) + 2 * dp(12) < half }
 	}
 
-	/** wide: status and actions in one row above four tiles. low: the graph beside the numbers, to cover less of the picture. evenActions: both buttons equally wide on narrow screens. */
+	/** wide: status and actions in one row above four tiles. low: the graph beside the numbers and lower tiles, to cover less of the picture. evenActions: both buttons equally wide on narrow screens. */
 	private fun arrange(wide: Boolean, low: Boolean, evenActions: Boolean)
 	{
 		this.wide = wide
@@ -112,15 +119,18 @@ class StreamMenuSheet(context: Context, parent: ViewGroup)
 		val match = LinearLayout.LayoutParams.MATCH_PARENT
 		val wrap = LinearLayout.LayoutParams.WRAP_CONTENT
 		val beside = wide && low
+		padSheet()
+		listOf(binding.touchButtonsTile, binding.touchpadTile, binding.microphoneTile, binding.pictureTile).forEach { it.compact = beside }
 		binding.statusLayout.orientation = if(beside) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
-		binding.numbersLayout.layoutParams = LinearLayout.LayoutParams(if(beside) 0 else match, wrap, if(beside) 1f else 0f)
+		binding.numbersLayout.layoutParams = LinearLayout.LayoutParams(if(beside) 0 else match, wrap, if(beside) 1.4f else 0f)
+		binding.numbersTextView.setLineSpacing(0f, if(beside) 0.85f else 1f)
 		binding.delayLayout.layoutParams = LinearLayout.LayoutParams(if(beside) 0 else match, wrap, if(beside) 1f else 0f).apply {
 			if(beside) marginStart = dp(16)
 		}
 
 		binding.tilesLayout.orientation = if(wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
 		binding.tilesLayout.layoutParams = LinearLayout.LayoutParams(match, wrap).apply {
-			topMargin = dp(16)
+			topMargin = dp(if(beside) 8 else 16)
 			if(!wide) bottomMargin = dp(14)
 		}
 		val rows = listOf(binding.firstRow, binding.secondRow)
@@ -142,9 +152,10 @@ class StreamMenuSheet(context: Context, parent: ViewGroup)
 			button.layoutParams = LinearLayout.LayoutParams(if(wide || !evenActions) wrap else 0, wrap, if(wide) 0f else 1f).apply {
 				if(i > 0) marginStart = dp(8)
 			}
-			val side = dp(if(wide) 20 else 12)
+			val side = dp(if(beside) 16 else if(wide) 20 else 12)
 			button.setPadding(side, button.paddingTop, side, button.paddingBottom)
 		}
+		showDelay()
 		binding.sheetScrollView.layoutParams = (binding.sheetScrollView.layoutParams as FrameLayout.LayoutParams).apply {
 			width = match
 			height = wrap
@@ -223,9 +234,18 @@ class StreamMenuSheet(context: Context, parent: ViewGroup)
 			else
 				context.getString(R.string.stream_quality_numbers_no_delay, latest.fps.roundToInt(), lost)
 		}
-		val delays = quality.delays
+		delays = quality.delays
+		showDelay()
+	}
+
+	private fun showDelay()
+	{
 		binding.delayGraph.values = delays
-		binding.delayTextView.text = if(delays.isEmpty()) context.getString(R.string.stream_quality_delay) else
-			context.getString(R.string.stream_quality_delay_highest, delays.max().roundToInt())
+		binding.delayTextView.text = when
+		{
+			delays.isEmpty() -> context.getString(R.string.stream_quality_delay)
+			wide == true && low == true -> context.getString(R.string.stream_quality_highest, delays.max().roundToInt())
+			else -> context.getString(R.string.stream_quality_delay_highest, delays.max().roundToInt())
+		}
 	}
 }

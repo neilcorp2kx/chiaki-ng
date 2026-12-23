@@ -31,21 +31,35 @@ class MenuTileView @JvmOverloads constructor(context: Context, attrs: AttributeS
 	private val rect = RectF()
 	private var icon: Drawable? = null
 
+	/** Lower, with the icon beside the text instead of above it */
+	var compact = false
+		set(value)
+		{
+			field = value
+			gravity = (if(value) Gravity.CENTER_VERTICAL else Gravity.BOTTOM) or Gravity.START
+			minHeight = dp(if(value) 56 else 84)
+			if(value)
+				setPadding(dp(47), dp(8), dp(4), dp(8))
+			else
+				setPadding(dp(13), dp(40), dp(4), dp(10))
+			invalidate()
+		}
+
 	init
 	{
 		buttonDrawable = null
 		background = null
 		if(android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O)
 			defaultFocusHighlightEnabled = false
-		gravity = Gravity.BOTTOM or Gravity.START
 		includeFontPadding = false
 		textSize = 15.5f
 		maxLines = 2
 		setLineSpacing(0f, 0.85f)
-		minHeight = (84 * density).toInt()
-		setPadding((13 * density).toInt(), (40 * density).toInt(), (4 * density).toInt(), (10 * density).toInt())
+		compact = false
 		updateLook()
 	}
+
+	private fun dp(value: Int) = (value * density).toInt()
 
 	fun setIcon(@DrawableRes id: Int)
 	{
@@ -92,9 +106,9 @@ class MenuTileView @JvmOverloads constructor(context: Context, attrs: AttributeS
 			canvas.drawRoundRect(rect, radius - inset, radius - inset, ring)
 		}
 		icon?.let {
-			val left = (13 * density).toInt()
-			val top = (11 * density).toInt()
-			val size = (24 * density).toInt()
+			val left = dp(13)
+			val size = dp(24)
+			val top = if(compact) (height - size) / 2 else dp(11)
 			it.setBounds(left, top, left + size, top + size)
 			it.draw(canvas)
 		}
