@@ -220,6 +220,7 @@ class StreamActivity : AppCompatActivity()
 			attachFilterRenderer(filterSettings)
 		else
 			viewModel.session.attachToSurfaceView(binding.surfaceView)
+		StreamFrameRate.request(if(filterRenderer != null) binding.filterSurfaceView else binding.surfaceView, videoProfile.maxFPS)
 		viewModel.session.state.observe(this, Observer { this.stateChanged(it) })
 		viewModel.session.keyboardEvent.observe(this, Observer { it?.let { keyboardEvent(it) } })
 		onBackPressedDispatcher.addCallback(this) {
