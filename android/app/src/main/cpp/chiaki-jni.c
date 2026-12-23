@@ -814,9 +814,10 @@ JNIEXPORT jdoubleArray JNICALL JNI_FCN(sessionGetStats)(JNIEnv *env, jobject obj
 JNIEXPORT jboolean JNICALL JNI_FCN(sessionSetMicrophone)(JNIEnv *env, jobject obj, jlong ptr, jboolean enabled)
 {
 	AndroidChiakiSession *session = (AndroidChiakiSession *)ptr;
+	// chiaki_session_toggle_microphone takes the state before the change: true unmutes
 	if(!enabled)
 	{
-		chiaki_session_toggle_microphone(&session->session, true);
+		chiaki_session_toggle_microphone(&session->session, false);
 		android_chiaki_audio_input_stop(session->audio_input);
 		return true;
 	}
@@ -827,7 +828,7 @@ JNIEXPORT jboolean JNICALL JNI_FCN(sessionSetMicrophone)(JNIEnv *env, jobject ob
 		chiaki_session_connect_microphone(&session->session);
 		session->mic_connected = true;
 	}
-	chiaki_session_toggle_microphone(&session->session, false);
+	chiaki_session_toggle_microphone(&session->session, true);
 	return true;
 }
 
