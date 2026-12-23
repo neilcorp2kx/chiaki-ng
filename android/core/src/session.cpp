@@ -32,6 +32,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 
 namespace catalog = libchiaking::catalog;
@@ -78,6 +79,29 @@ static std::optional<std::array<std::byte, N>> bytes_from(JNIEnv *env, jbyteArra
 		return std::nullopt;
 	std::array<std::byte, N> result;
 	env->GetByteArrayRegion(array, 0, N, reinterpret_cast<jbyte *>(result.data()));
+	return result;
+}
+
+/// A Java string of UTF-8 text, null if it is empty. Java replaces what is malformed; NewStringUTF() would abort
+/// on anything that is not modified UTF-8, and some of the text comes from the console or PSN.
+static jstring java_string(JNIEnv *env, std::string_view text)
+{
+	if(text.empty())
+		return nullptr;
+	const auto size = static_cast<jsize>(text.size());
+	jstring result = nullptr;
+	jclass cls = env->FindClass("java/lang/String");
+	jbyteArray bytes = env->NewByteArray(size);
+	jstring charset = env->NewStringUTF("UTF-8");
+	if(cls && bytes && charset)
+	{
+		env->SetByteArrayRegion(bytes, 0, size, reinterpret_cast<const jbyte *>(text.data()));
+		const jmethodID constructor = env->GetMethodID(cls, "<init>", "([BLjava/lang/String;)V");
+		result = static_cast<jstring>(env->NewObject(cls, constructor, bytes, charset));
+	}
+	env->DeleteLocalRef(charset);
+	env->DeleteLocalRef(bytes);
+	env->DeleteLocalRef(cls);
 	return result;
 }
 
@@ -137,9 +161,7 @@ private:
 		JNIEnv *env = jni_env();
 		if(!env)
 			return;
-		std::string ascii = text; // NewStringUTF() aborts on text that is not modified UTF-8
-		std::replace_if(ascii.begin(), ascii.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; }, '?');
-		jstring string = ascii.empty() ? nullptr : env->NewStringUTF(ascii.c_str());
+		jstring string = java_string(env, text);
 		f(env, string);
 		clear(env);
 		if(string)
