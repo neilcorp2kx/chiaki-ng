@@ -555,9 +555,10 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean)
 		event(PlayerIndexEvent(playerIndex))
 	}
 
-	private fun eventKeyboard(type: Int, text: String?)
+	/** text is UTF-8 from the console; malformed parts are replaced */
+	private fun eventKeyboard(type: Int, text: ByteArray?)
 	{
-		event(KeyboardEvent(KeyboardEvent.Type.values()[type], text))
+		event(KeyboardEvent(KeyboardEvent.Type.values()[type], text?.toString(Charsets.UTF_8)))
 	}
 
 	/** Unmutes (capture + send) or mutes the microphone. Needs RECORD_AUDIO. Returns false if capture failed. */

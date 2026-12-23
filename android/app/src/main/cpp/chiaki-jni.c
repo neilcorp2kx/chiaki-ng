@@ -298,8 +298,9 @@ static void android_chiaki_event_cb(ChiakiEvent *event, void *user)
 		case CHIAKI_EVENT_KEYBOARD_REMOTE_CLOSE:
 		{
 			jint type = event->type == CHIAKI_EVENT_KEYBOARD_OPEN ? 0 : event->type == CHIAKI_EVENT_KEYBOARD_TEXT_CHANGE ? 1 : 2;
-			jstring text = event->type != CHIAKI_EVENT_KEYBOARD_REMOTE_CLOSE && event->keyboard.text_str
-				? E->NewStringUTF(env, event->keyboard.text_str) : NULL;
+			// As bytes: NewStringUTF() aborts on text that is not modified UTF-8, and this comes from the console.
+			const char *text_str = event->type != CHIAKI_EVENT_KEYBOARD_REMOTE_CLOSE ? event->keyboard.text_str : NULL;
+			jbyteArray text = text_str ? jnibytearray_create(env, (const uint8_t *)text_str, strlen(text_str)) : NULL;
 			E->CallVoidMethod(env, session->java_session, session->java_session_event_keyboard_meth, type, text);
 			if(text)
 				E->DeleteLocalRef(env, text);
@@ -573,7 +574,7 @@ JNIEXPORT void JNICALL JNI_FCN(sessionCreate)(JNIEnv *env, jobject obj, jobject 
 	session->java_session_event_quit_meth = E->GetMethodID(env, session->java_session_class, "eventQuit", "(ILjava/lang/String;)V");
 	session->java_session_event_rumble_meth = E->GetMethodID(env, session->java_session_class, "eventRumble", "(II)V");
 	session->java_session_event_regist_meth = E->GetMethodID(env, session->java_session_class, "eventRegist", "(L"BASE_PACKAGE"/RegistHost;)V");
-	session->java_session_event_keyboard_meth = E->GetMethodID(env, session->java_session_class, "eventKeyboard", "(ILjava/lang/String;)V");
+	session->java_session_event_keyboard_meth = E->GetMethodID(env, session->java_session_class, "eventKeyboard", "(I[B)V");
 	session->java_session_event_led_meth = E->GetMethodID(env, session->java_session_class, "eventLedColor", "(III)V");
 	session->java_session_event_status_meth = E->GetMethodID(env, session->java_session_class, "eventStatus", "(Ljava/lang/String;)V");
 	session->status_log_orig_cb = log->cb;
