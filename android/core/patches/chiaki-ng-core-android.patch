@@ -164,6 +164,135 @@ index 319e9cb..7f0c754 100644
      output = output.subspan(chunk.size());
    }
    return Expected<void, PlatformError>{};
+diff --git a/src/platform/websocket/curl/aia_chain.cpp b/src/platform/websocket/curl/aia_chain.cpp
+index d8347d9..c13578d 100644
+--- a/src/platform/websocket/curl/aia_chain.cpp
++++ b/src/platform/websocket/curl/aia_chain.cpp
+@@ -1,6 +1,7 @@
+ #include "aia_chain.hpp"
+ #include "src/core/utils/memory/c_handle.hpp"
+ 
++#include <openssl/err.h>
+ #include <openssl/bio.h>
+ #include <openssl/pem.h>
+ #include <openssl/x509.h>
+@@ -145,6 +146,29 @@ auto AiaChain::certificate_der(std::span<const std::byte> encoded)
+   return der;
+ }
+ 
++auto AiaChain::from_pem(std::span<const std::byte> pem)
++    -> std::vector<std::vector<std::byte>> {
++  std::vector<std::vector<std::byte>> certificates;
++  if (pem.empty() ||
++      pem.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
++    return certificates;
++  const Certificates::BioPtr bio{
++      BIO_new_mem_buf(pem.data(), static_cast<int>(pem.size()))};
++  while (bio) {
++    const Certificates::X509Ptr certificate{
++        PEM_read_bio_X509(bio.get(), nullptr, nullptr, nullptr)};
++    if (!certificate) break;
++    const int size = i2d_X509(certificate.get(), nullptr);
++    if (size <= 0) continue;
++    std::vector<std::byte> der(static_cast<std::size_t>(size));
++    auto* cursor = reinterpret_cast<unsigned char*>(der.data());
++    if (i2d_X509(certificate.get(), &cursor) == size)
++      certificates.push_back(std::move(der));
++  }
++  ERR_clear_error();
++  return certificates;
++}
++
+ auto AiaChain::pem(std::span<const std::vector<std::byte>> certificates)
+     -> std::optional<std::string> {
+   Certificates::BioPtr bio{BIO_new(BIO_s_mem())};
+diff --git a/src/platform/websocket/curl/aia_chain.hpp b/src/platform/websocket/curl/aia_chain.hpp
+index ceb1a3e..d6ea026 100644
+--- a/src/platform/websocket/curl/aia_chain.hpp
++++ b/src/platform/websocket/curl/aia_chain.hpp
+@@ -91,6 +91,13 @@ class AiaChain {
+       std::span<const std::byte> leaf_der, const AiaFetch& fetch,
+       const AiaTrust& trust) -> std::optional<std::string>;
+ 
++  /// @brief Reads every certificate of a PEM text.
++  ///
++  /// @param pem The text; other PEM blocks and anything between are skipped.
++  /// @return The certificates as DER; empty when there are none.
++  [[nodiscard]] static auto from_pem(std::span<const std::byte> pem)
++      -> std::vector<std::vector<std::byte>>;
++
+   /// @brief Reads the certificates of the system's root store, the trusted
+   /// roots for recovery where libcurl uses the system store rather than a CA
+   /// file.
+diff --git a/src/platform/websocket/curl/aia_trust_source.cpp b/src/platform/websocket/curl/aia_trust_source.cpp
+index 8ecd221..c004b72 100644
+--- a/src/platform/websocket/curl/aia_trust_source.cpp
++++ b/src/platform/websocket/curl/aia_trust_source.cpp
+@@ -176,6 +176,15 @@ auto AiaTrustSource::backend_named(std::string_view backend,
+   return backend.find(name) != std::string_view::npos;
+ }
+ 
++auto AiaTrustSource::trusting(std::span<const std::byte> pem)
++    -> std::unique_ptr<AiaTrustSource> {
++  AiaTrust trust;
++  trust.roots = AiaChain::from_pem(pem);
++  if (trust.roots.empty() || !blob_supported())
++    return std::make_unique<Unavailable>();
++  return std::make_unique<NativeStore>(std::move(trust));
++}
++
+ auto AiaTrustSource::select() -> std::unique_ptr<AiaTrustSource> {
+   const curl_version_info_data* version = curl_version_info(CURLVERSION_NOW);
+   if (version == nullptr || version->ssl_version == nullptr)
+diff --git a/src/platform/websocket/curl/aia_trust_source.hpp b/src/platform/websocket/curl/aia_trust_source.hpp
+index 8c9ec4b..d6160af 100644
+--- a/src/platform/websocket/curl/aia_trust_source.hpp
++++ b/src/platform/websocket/curl/aia_trust_source.hpp
+@@ -4,8 +4,10 @@
+ 
+ #include "aia_chain.hpp"
+ 
++#include <cstddef>
+ #include <memory>
+ #include <optional>
++#include <span>
+ #include <string>
+ #include <string_view>
+ #include <utility>
+@@ -32,6 +34,13 @@ class AiaTrustSource {
+   /// @return The libnx, Schannel, CA file or native store source, or one
+   ///     that is unavailable when none of them can be used.
+   [[nodiscard]] static auto select() -> std::unique_ptr<AiaTrustSource>;
++  /// @brief Makes the source for a request that trusts only given authorities.
++  ///
++  /// @param pem TlsConfiguration::custom_ca_pem.
++  /// @return The source; not available() when the text holds no certificate or
++  ///     libcurl does not accept `CURLOPT_CAINFO_BLOB`.
++  [[nodiscard]] static auto trusting(std::span<const std::byte> pem)
++      -> std::unique_ptr<AiaTrustSource>;
+ 
+   /// @brief Whether a retry with fetched intermediates can be made.
+   ///
+diff --git a/src/platform/websocket/curl/provider.cpp b/src/platform/websocket/curl/provider.cpp
+index 380b09d..ca0c447 100644
+--- a/src/platform/websocket/curl/provider.cpp
++++ b/src/platform/websocket/curl/provider.cpp
+@@ -694,9 +694,12 @@ auto ActiveWebSocketConnection::connect(ThreadingProvider& threading,
+     };
+     const auto url = curl_detail::terminated(request.url.view());
+ #if LIBCHIAKING_CURL_AIA
+-    const auto aia_source = tls.trust_mode == TlsTrustMode::system
+-                                ? detail::AiaTrustSource::select()
+-                                : std::unique_ptr<detail::AiaTrustSource>{};
++    const auto aia_source =
++        tls.trust_mode == TlsTrustMode::system
++            ? detail::AiaTrustSource::select()
++        : tls.trust_mode == TlsTrustMode::custom_ca_pem
++            ? detail::AiaTrustSource::trusting(tls.custom_ca_pem)
++            : std::unique_ptr<detail::AiaTrustSource>{};
+ #endif
+     const auto attempt = [&](const std::string* aia_bundle)
+         -> Expected<Attempt, WebSocketError> {
 diff --git a/tests/unit/core/psn/auth/authorize_reply_status_tests.cpp b/tests/unit/core/psn/auth/authorize_reply_status_tests.cpp
 index cfa77bf..efa3aec 100644
 --- a/tests/unit/core/psn/auth/authorize_reply_status_tests.cpp

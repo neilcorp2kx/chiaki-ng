@@ -38,6 +38,12 @@ class CloudAccount private constructor(private val context: Context)
 
 		/** Whether this device can stream from the cloud at all */
 		val isAvailable get() = CloudLibrary.isAvailable
+
+		/**
+		 * Whether the app offers cloud games. Off: since November 2026 PSN refuses to start PS5 games for clients
+		 * other than its own devices (HTTP 401 when the game is authorized), so there would be nothing to play.
+		 */
+		const val OFFERED = false
 	}
 
 	private val cipher = KeystoreCipher("cloud_account")

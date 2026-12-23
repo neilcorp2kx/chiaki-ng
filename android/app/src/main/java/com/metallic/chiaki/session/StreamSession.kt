@@ -76,10 +76,10 @@ class StreamSession(
 	}
 
 	/** Remote Play over PSN: use a fresh access token for the next connection */
-	fun updatePsnToken(token: String)
+	fun updatePsnToken(token: String, expiresAtMs: Long)
 	{
 		if(connectInfo.isPsn)
-			connectInfo = connectInfo.copy(psnToken = token)
+			connectInfo = connectInfo.copy(psnToken = token, psnTokenExpiresAtMs = expiresAtMs)
 	}
 
 	/** Microphone on or off, false while not connected */
@@ -111,17 +111,17 @@ class StreamSession(
 	{
 		val session = session ?: return
 		this.session = null
-		if(!connectInfo.isCloud)
+		if(!connectInfo.isCloud && !(connectInfo.isPsn && connectInfo.core != null))
 		{
 			session.stop()
 			session.dispose()
 			return
 		}
-		// Giving the server back takes requests over the internet, so do not wait for it here.
+		// Ending it takes requests over the internet, so do not wait for it here.
 		session.eventCallback = null
 		session.setSurface(null)
 		session.stop()
-		thread(name = "cloud session closing") { session.dispose() }
+		thread(name = "session closing") { session.dispose() }
 	}
 
 	fun pause()

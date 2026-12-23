@@ -97,6 +97,19 @@ class ThemePreviewActivity: AppCompatActivity()
 			finish()
 			return
 		}
+		if(screen == "psnstream")
+		{
+			// chiaki-ng-core over PSN with a made-up token, which PSN refuses
+			super.onCreate(savedInstanceState)
+			val keys = ByteArray(0x10) { 0x31 }
+			val info = ConnectInfo(true, "", keys, keys, Preferences(this).remoteVideoProfile, duid = "12".repeat(32), psnToken = "made-up-token",
+				psnAccountId = ByteArray(8) { 1 }, hapticsRumblePercent = 100, core = CoreRegistration(Target.PS5_1, ByteArray(6) { 0x12 }, 2),
+				psnTokenExpiresAtMs = System.currentTimeMillis() + 3600_000, caFile = com.metallic.chiaki.common.PsnAccount.get(this).ensureCaBundle())
+			startActivity(Intent(this, StreamActivity::class.java)
+				.putExtra(StreamActivity.EXTRA_CONNECT_INFO, info).putExtra(StreamActivity.EXTRA_CONSOLE_NAME, "Test console"))
+			finish()
+			return
+		}
 		if(screen == "realstream")
 		{
 			// The real stream screen, connecting to an unreachable test address (RFC 5737)

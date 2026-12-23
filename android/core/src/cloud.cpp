@@ -8,9 +8,6 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
-#include <fstream>
-#include <iterator>
-#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -35,14 +32,6 @@ static jbyteArray bytes_of(JNIEnv *env, std::string_view text)
 	if(result)
 		env->SetByteArrayRegion(result, 0, size, reinterpret_cast<const jbyte *>(text.data()));
 	return result;
-}
-
-static std::vector<std::byte> read_file(const std::string &path)
-{
-	std::ifstream file(path, std::ios::binary);
-	const std::string text{std::istreambuf_iterator<char>(file), {}};
-	const auto bytes = std::as_bytes(std::span{text});
-	return {bytes.begin(), bytes.end()};
 }
 
 /// One field of a line; names come from the store

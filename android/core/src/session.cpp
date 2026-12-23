@@ -2,6 +2,8 @@
 // Home streaming on chiaki-ng-core (libchiaking), behind the same Kotlin Session as chiaki-jni.
 #include "account.hpp"
 #include "audio.hpp"
+#include "certificates.hpp"
+#include "default_route.hpp"
 #ifdef CORE_DEMO
 #include "demo.hpp"
 #endif
@@ -330,6 +332,36 @@ static std::string refusal_text(const play::StartRefusal &refusal)
 	}
 }
 
+/// Over PSN, with the words of the app's connect screens for it
+static const char *internet_status_text(play::ConnectStep step)
+{
+	switch(step)
+	{
+		case play::ConnectStep::finding_console: return "Checking the network…";
+		case play::ConnectStep::opening_account_session: return "Creating a PSN session…";
+		case play::ConnectStep::waking_console: return "Asking the console to join…";
+		case play::ConnectStep::reaching_console: return "Connecting to the console through PSN…";
+		case play::ConnectStep::pairing: return "Registering with the console…";
+		case play::ConnectStep::opening_stream_route: return "Opening the data connection…";
+		default: return status_text(step);
+	}
+}
+
+/// A console reached over PSN with the app's own PSN sign-in
+struct InternetRequest
+{
+	std::string token;
+	std::chrono::system_clock::time_point token_expires_at;
+	libchiaking::AccountId account;
+	consoles::DeviceUid device_uid;
+	consoles::HardwareId hardware_id;
+	consoles::Firmware firmware;
+	consoles::PairingKeys keys;
+	std::vector<std::byte> certificates;
+	play::Preferences preferences;
+	int haptics_percent;
+};
+
 /// A game to stream from the cloud
 struct CloudRequest
 {
@@ -376,13 +408,20 @@ public:
 		ready_ = true;
 	}
 
+	CoreSession(JNIEnv *env, jobject java_session, InternetRequest request)
+		: java_(env, java_session), haptics_(request.haptics_percent), preferences_(request.preferences),
+		generation_(request.firmware.generation()), hardware_id_(request.hardware_id),
+		credentials_(stock_.threading()), saved_consoles_(stock_.threading()), records_(stock_.threading()),
+		internet_(std::make_unique<Internet>(stock_, std::move(request.certificates))), video_(make_video())
+	{
+		start_log_thread();
+		ready_ = prepare(std::move(request));
+	}
+
 	~CoreSession() override
 	{
-		if(session_)
-		{
-			session_->leave();
-			session_->wait_until_ended();
-		}
+		stop(play::Leave::disconnect);
+		join();
 		video_.set_window(nullptr); // its threads use live_
 		live_ = nullptr;
 		session_.reset();
@@ -397,8 +436,14 @@ public:
 
 	bool start()
 	{
-		if(!ready_ || session_)
+		if(!ready_ || session_ || starter_.joinable())
 			return false;
+		if(internet_)
+		{
+			// Asks PSN for the console first
+			starter_ = std::thread([this] { start_over_internet(); });
+			return true;
+		}
 		if(account_)
 		{
 			auto started = library_->play().start_on_cloud(player_, *title_, preferences_, {}, *this, *this);
@@ -432,14 +477,26 @@ public:
 		return true;
 	}
 
-	bool stop(play::Leave how) { return session_ && session_->leave(how); }
-	void join() { if(session_) session_->wait_until_ended(); }
+	void stop(play::Leave how)
+	{
+		stopping_ = true;
+		start_stop_.request_stop();
+		if(auto *session = live_.load())
+			session->leave(how);
+	}
+	void join()
+	{
+		if(starter_.joinable())
+			starter_.join();
+		if(session_)
+			session_->wait_until_ended();
+	}
 	void set_window(ANativeWindow *window) { video_.set_window(window); }
 
 	void set_controller(const controllers::ControllerState &state)
 	{
-		if(session_)
-			(void)session_->controllers().send(controllers::SeatNumber::first(), state);
+		if(auto *session = live_.load())
+			(void)session->controllers().send(controllers::SeatNumber::first(), state);
 	}
 
 	void set_login_pin(const std::string &pin)
@@ -447,16 +504,17 @@ public:
 		auto code = play::AccessCode::parse(pin);
 		if(!code)
 			java_.login_pin(true); // not four digits: ask again
-		else if(session_)
-			(void)session_->login_pin().submit(std::move(*code));
+		else if(auto *session = live_.load())
+			(void)session->login_pin().submit(std::move(*code));
 	}
 
 	/// Mbit/s, packet loss 0..1, round trip in ms, frames rendered
 	std::array<double, 4> stats() const
 	{
-		if(!session_)
+		auto *session = live_.load();
+		if(!session)
 			return {};
-		const auto link = session_->statistics().link;
+		const auto link = session->statistics().link;
 		return {static_cast<double>(link.video_metrics.throughput_bps) / 1e6, link.reception.loss_ratio,
 			static_cast<double>(link.round_trip.smoothed_us) / 1e3, static_cast<double>(video_.frames_rendered())};
 	}
@@ -471,6 +529,86 @@ private:
 				.presented = [this] { if(auto *s = live_.load()) (void)s->video_presented(); },
 				.need_keyframe = [this] { if(auto *s = live_.load()) (void)s->request_keyframe(); },
 				.rejected = [this](int cause) { if(auto *s = live_.load()) s->video_rejected(0, cause); }});
+	}
+
+	/// What the stock platform lacks on Android for PSN
+	struct Internet
+	{
+		Internet(platform::DefaultPlatform &stock, std::vector<std::byte> certificates)
+			: http(stock.http(), certificates), websocket(stock.websocket(), std::move(certificates)), network(stock.network()),
+			factory(platform::PlatformProviders{
+				.threading = &stock.threading(), .clock = &stock.clock(), .wall_clock = &stock.wall_clock(),
+				.random = &stock.random(), .network = &network, .crypto = &stock.crypto(), .http = &http,
+				.websocket = &websocket, .diagnostics = &stock.log(),
+				.gateway = stock.factory().supplies(platform::PlatformCapability::gateway_mapping) ? &stock.factory().gateway() : nullptr}) {}
+
+		HttpWithCertificates http;
+		WebSocketWithCertificates websocket;
+		DefaultRouteNetwork network;
+		platform::DefaultPlatformFactory factory;
+	};
+
+	bool prepare(InternetRequest request)
+	{
+		namespace users = libchiaking::users;
+		// The core gets the Remote Play token only. The app keeps the refresh token and hands over a fresh one each
+		// time. Everything else the core could ask PSN for needs an NPSSO, which this sign-in does not have.
+		users::SavedSignIn sign_in{request.account, "player", users::Npsso{std::string_view{"none"}}};
+		sign_in.remote_play.emplace(users::SavedSignIn::RemotePlayAccess{
+			libchiaking::users::BearerToken{std::string_view{request.token}}, request.token_expires_at});
+		std::ranges::fill(request.token, '\0');
+		if(!credentials_.save(sign_in)
+			|| !saved_consoles_.save(consoles::SavedConsole{hardware_id_, request.firmware, consoles::ConsoleName::of(generation_)})
+			|| !saved_consoles_.save(consoles::SavedPairing{request.account, hardware_id_, std::move(request.keys), request.device_uid}))
+			return false;
+		auto opened = libchiaking::ChiakiNg::open(internet_->factory, {credentials_, saved_consoles_, datacenters_, nullptr, records_});
+		if(!opened)
+			return false;
+		library_.emplace(std::move(opened.value()));
+		const auto back = library_->users().welcome_back();
+		if(!back || back->users.size() != 1 || !library_->consoles().remember_saved())
+		{
+			log_line('E', "session: the PSN sign-in could not be used");
+			return false;
+		}
+		player_ = back->users.front();
+		return true;
+	}
+
+	void start_over_internet()
+	{
+		const auto console = library_->consoles().find(hardware_id_);
+		if(!console)
+		{
+			java_.quit(quit_stream_unknown, "The console is not known.");
+			return;
+		}
+		auto started = library_->play().start_over_internet(player_, console, preferences_, *this, *this, start_stop_.token());
+		if(!started)
+		{
+			const auto kind = started.error().kind();
+			log_line('E', "session: start over PSN refused (%d)", static_cast<int>(kind));
+			java_.quit(stopping_ ? quit_stopped : quit_stream_unknown, stopping_ ? "" : internet_refusal_text(kind));
+			return;
+		}
+		session_ = std::move(started.value());
+		live_ = session_.get();
+		if(stopping_)
+			session_->leave();
+	}
+
+	static const char *internet_refusal_text(play::StartRefusal::Kind kind)
+	{
+		using enum play::StartRefusal::Kind;
+		switch(kind)
+		{
+			case not_paired: return "PSN does not list this console for your account.";
+			case remote_play_disabled: return "Remote Play is turned off on the console.";
+			case sign_in_expired:
+			case needs_psn_sign_in: return "PSN did not accept the sign-in. Sign in to PSN again in the settings.";
+			case console_unreachable: return "PSN could not be reached.";
+			default: return "The connection over PSN could not be started.";
+		}
 	}
 
 	bool prepare(Request request)
@@ -574,7 +712,7 @@ private:
 		if(progress.step == last_step_)
 			return;
 		last_step_ = progress.step;
-		if(const char *text = status_text(progress.step))
+		if(const char *text = internet_ ? internet_status_text(progress.step) : status_text(progress.step))
 			java_.status(text);
 	}
 	void on_launch_progress(const play::LaunchProgress &progress) override
@@ -621,6 +759,8 @@ private:
 	libchiaking::testing::InMemoryConsoleStore saved_consoles_;
 	libchiaking::testing::InMemoryRecordStore records_;
 	NoDatacenters datacenters_;
+	/// Set for a console over PSN
+	const std::unique_ptr<Internet> internet_;
 #ifdef CORE_DEMO
 	std::unique_ptr<Demo> demo_;
 #endif
@@ -631,7 +771,11 @@ private:
 	VideoDecoder video_;
 	std::optional<play::ConnectStep> last_step_;
 	std::string last_launch_status_;
+	/// Written once by start(), or by starter_. Others use live_, which is set after it.
 	std::shared_ptr<play::Session> session_;
+	std::thread starter_;
+	platform::StopSource start_stop_;
+	std::atomic<bool> stopping_{false};
 	std::atomic<bool> log_stop_{false};
 	std::thread log_thread_;
 	bool ready_ = false;
@@ -709,6 +853,53 @@ JNIEXPORT jlong JNICALL JNI_FCN(create)(JNIEnv *env, jclass, jobject java_sessio
 	}
 	session->log = log;
 	log_line('I', "session: chiaki-ng-core engine, %dp%d %d kbit/s codec %d", height, fps, bitrate, codec);
+	return reinterpret_cast<jlong>(session.release());
+}
+
+/// A console over PSN. token: the app's PSN access token, valid until expires_at_ms. account_id: 8 bytes, little endian.
+/// duid: the console's PSN device id in hex. Returns 0 when it cannot be created.
+JNIEXPORT jlong JNICALL JNI_FCN(createPsn)(JNIEnv *env, jclass, jobject java_session, jstring log_file, jboolean verbose,
+	jstring token, jlong expires_at_ms, jbyteArray account_id, jstring duid, jstring ca_file, jbyteArray mac, jint target,
+	jint key_type, jbyteArray regist_key, jbyteArray rp_key, jint height, jint fps, jint bitrate, jint codec, jint haptics_percent)
+{
+	const int log = log_open(log_file ? string_from(env, log_file).c_str() : nullptr, verbose);
+	const auto mac_bytes = bytes_from<consoles::HardwareId::size>(env, mac);
+	const auto regist_bytes = bytes_from<consoles::PairingKeys::registration_key_size>(env, regist_key);
+	const auto rp_bytes = bytes_from<consoles::PairingKeys::remote_play_key_size>(env, rp_key);
+	const auto account_bytes = bytes_from<8>(env, account_id);
+	const auto firmware = firmware_from(target);
+	const auto hardware_id = mac_bytes ? consoles::HardwareId::from_bytes(*mac_bytes) : std::nullopt;
+	auto keys = regist_bytes && rp_bytes
+		? consoles::PairingKeys::create(*regist_bytes, *rp_bytes, static_cast<uint32_t>(key_type)) : std::nullopt;
+	const auto device_uid = consoles::DeviceUid::parse(string_from(env, duid));
+	const auto picture = picture_from(height, fps, bitrate, codec);
+	auto certificates = read_file(string_from(env, ca_file));
+	if(!firmware || !hardware_id || !keys || !picture || !account_bytes || !device_uid || certificates.empty())
+	{
+		log_line('E', "session: invalid PSN request (console type %d, id %d, keys %d, picture %d, account %d, device %d, certificates %d)",
+			firmware.has_value(), hardware_id.has_value(), keys.has_value(), picture.has_value(), account_bytes.has_value(),
+			device_uid.has_value(), !certificates.empty());
+		log_close(log);
+		return 0;
+	}
+	uint64_t account = 0;
+	for(size_t i = 0; i < account_bytes->size(); i++)
+		account |= std::to_integer<uint64_t>((*account_bytes)[i]) << (8 * i);
+	play::Preferences preferences;
+	preferences.picture = *picture;
+	preferences.controls = controls_for(haptics_percent);
+	preferences.reconnect_after_drop = false; // the app reconnects (AutoReconnect)
+	auto session = std::make_unique<CoreSession>(env, java_session, InternetRequest{string_from(env, token),
+		std::chrono::system_clock::time_point{std::chrono::milliseconds{expires_at_ms}}, libchiaking::AccountId{account}, *device_uid,
+		*hardware_id, *firmware, std::move(*keys), std::move(certificates), preferences, haptics_percent});
+	if(!session->ready())
+	{
+		session.reset();
+		log_close(log);
+		return 0;
+	}
+	session->log = log;
+	log_line('I', "session: chiaki-ng-core engine, over PSN, %dp%d %d kbit/s codec %d", height, fps, bitrate, codec);
 	return reinterpret_cast<jlong>(session.release());
 }
 

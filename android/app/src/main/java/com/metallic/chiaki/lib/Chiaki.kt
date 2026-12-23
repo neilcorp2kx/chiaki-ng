@@ -83,8 +83,11 @@ data class ConnectInfo(
 	val enableKeyboard: Boolean = false,
 	/** > 0: connect as a DualSense client and turn haptics into RumbleEvents at this strength (100 = desktop "Normal") */
 	val hapticsRumblePercent: Int = 0,
-	/** Stream with chiaki-ng-core instead of the classic library. Ignored for PSN connections. */
+	/** Stream with chiaki-ng-core instead of the classic library. Not with autoRegist. */
 	val core: CoreRegistration? = null,
+	/** For core with duid: when psnToken expires, and the file with the certificates to trust */
+	val psnTokenExpiresAtMs: Long = 0,
+	val caFile: String? = null,
 	/** Stream this game (its PlayStation Store product id) from the cloud, without a console. host and the keys are not used. */
 	val cloudProductId: String? = null
 ): Parcelable
@@ -192,6 +195,9 @@ internal class CoreNative
 		@JvmStatic external fun setLoginPin(ptr: Long, pin: String)
 		@JvmStatic external fun stats(ptr: Long): DoubleArray
 		@JvmStatic external fun logInfo(message: String)
+		@JvmStatic external fun createPsn(session: Session, logFile: String?, logVerbose: Boolean, token: String, tokenExpiresAtMs: Long,
+			accountId: ByteArray, duid: String, caFile: String, mac: ByteArray, target: Int, rpKeyType: Int, registKey: ByteArray, rpKey: ByteArray,
+			height: Int, fps: Int, bitrate: Int, codec: Int, hapticsRumblePercent: Int): Long
 		@JvmStatic external fun createCloud(session: Session, logFile: String?, logVerbose: Boolean, productId: String,
 			height: Int, fps: Int, bitrate: Int, codec: Int, hapticsRumblePercent: Int): Long
 		@JvmStatic external fun cloudOpen(npsso: String, device: String, correlationId: String, caFile: String, storageDir: String, logFile: String): ByteArray
@@ -501,7 +507,7 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean)
 
 	private var nativePtr: Long
 	/** Which library nativePtr belongs to */
-	private val isCore = connectInfo.isCloud || connectInfo.core != null && !connectInfo.isPsn && CoreNative.isAvailable
+	private val isCore = connectInfo.isCloud || connectInfo.core != null && !connectInfo.autoRegist && CoreNative.isAvailable
 	var eventCallback: ((event: Event) -> Unit)? = null
 
 	init
@@ -518,9 +524,15 @@ class Session(connectInfo: ConnectInfo, logFile: String?, logVerbose: Boolean)
 		{
 			val core = connectInfo.core!!
 			val profile = connectInfo.videoProfile
-			nativePtr = CoreNative.create(this, logFile, logVerbose, connectInfo.host, core.mac, core.target.value, core.rpKeyType,
-				connectInfo.registKey, connectInfo.morning, profile.height, profile.maxFPS, profile.bitrate, profile.codec.value,
-				connectInfo.hapticsRumblePercent)
+			nativePtr = if(connectInfo.duid != null)
+				CoreNative.createPsn(this, logFile, logVerbose, connectInfo.psnToken ?: "", connectInfo.psnTokenExpiresAtMs,
+					connectInfo.psnAccountId ?: ByteArray(0), connectInfo.duid, connectInfo.caFile ?: "", core.mac, core.target.value, core.rpKeyType,
+					connectInfo.registKey, connectInfo.morning, profile.height, profile.maxFPS, profile.bitrate, profile.codec.value,
+					connectInfo.hapticsRumblePercent)
+			else
+				CoreNative.create(this, logFile, logVerbose, connectInfo.host, core.mac, core.target.value, core.rpKeyType,
+					connectInfo.registKey, connectInfo.morning, profile.height, profile.maxFPS, profile.bitrate, profile.codec.value,
+					connectInfo.hapticsRumblePercent)
 			if(nativePtr == 0L)
 				throw CreateError(ErrorCode.UNKNOWN)
 		}

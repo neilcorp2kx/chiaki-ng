@@ -560,7 +560,8 @@ class StreamActivity : AppCompatActivity()
 		lifecycleScope.launch {
 			try
 			{
-				session.updatePsnToken(PsnAccount.get(this@StreamActivity).accessToken())
+				val account = PsnAccount.get(this@StreamActivity)
+				session.updatePsnToken(account.accessToken(), account.accessTokenExpiresAtMs)
 			}
 			catch(e: Exception)
 			{

@@ -22,6 +22,8 @@ import com.metallic.chiaki.regist.PsnLoginActivity
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -95,7 +97,7 @@ class MainActivity : AppCompatActivity()
 			openStreamSettings = {
 				startActivity(Intent(this, SettingsActivity::class.java).putExtra(SettingsActivity.EXTRA_CATEGORY, "stream"))
 			},
-			openCloud = if(CloudAccount.isAvailable) this::openCloud else null,
+			openCloud = if(CloudAccount.OFFERED && CloudAccount.isAvailable) this::openCloud else null,
 			registersOverPsn = { host -> !host.isRegistered && host.isPS5 && viewModel.psnDeviceNamed(host.name) != null }))
 		this.home = home
 		setContentView(home.root)
@@ -297,7 +299,7 @@ class MainActivity : AppCompatActivity()
 		discoveryMenuItem = discoveryItem
 		val discoveryActive = viewModel.discoveryActive.value ?: false
 		updateDiscoveryMenuItem(discoveryItem, discoveryActive)
-		menu.findItem(R.id.action_cloud).isVisible = CloudAccount.isAvailable
+		menu.findItem(R.id.action_cloud).isVisible = CloudAccount.OFFERED && CloudAccount.isAvailable
 		return true
 	}
 
@@ -380,6 +382,9 @@ class MainActivity : AppCompatActivity()
 			}
 			// Every PSN connection registers over PSN, so no PIN is needed. Without a stored
 			// registration, register first (autoRegist) to keep the keys for the local network.
+			val core = Preferences(this@MainActivity).coreEngine && registeredHost != null
+			val caFile = try { if(core) withContext(Dispatchers.IO) { psnAccount.ensureCaBundle() } else null }
+				catch(e: java.io.IOException) { null }
 			val connectInfo = ConnectInfo(
 				ps5 = device.ps5,
 				host = "",
@@ -391,7 +396,11 @@ class MainActivity : AppCompatActivity()
 				psnAccountId = psnAccount.accountId,
 				autoRegist = registeredHost == null,
 				enableKeyboard = Preferences(this@MainActivity).keyboardEnabled,
-				hapticsRumblePercent = if(device.ps5) Preferences(this@MainActivity).hapticsRumblePercent else 0)
+				hapticsRumblePercent = if(device.ps5) Preferences(this@MainActivity).hapticsRumblePercent else 0,
+				// The new engine does not register over PSN, so only with a registration
+				core = if(caFile != null) registeredHost?.let { CoreRegistration(it.target, it.serverMac.bytes, it.rpKeyType) } else null,
+				psnTokenExpiresAtMs = psnAccount.accessTokenExpiresAtMs,
+				caFile = caFile)
 			Intent(this@MainActivity, StreamActivity::class.java).let {
 				it.putExtra(StreamActivity.EXTRA_CONNECT_INFO, connectInfo)
 				it.putExtra(StreamActivity.EXTRA_CONSOLE_NAME, device.name)

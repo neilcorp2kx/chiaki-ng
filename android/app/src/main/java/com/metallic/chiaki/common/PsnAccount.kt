@@ -97,6 +97,8 @@ class PsnAccount private constructor(private val context: Context)
 	/** Base64 Account ID of the signed-in account */
 	val accountIdBase64 get() = tokens?.accountId
 
+	/** When the token of the last accessToken() expires */
+	val accessTokenExpiresAtMs get() = tokens?.expiresAtMs ?: 0L
 	val accountId: ByteArray? get() = tokens?.accountId?.let { Base64.decode(it, Base64.DEFAULT) }
 
 	/** Exchanges the code from the sign-in redirect, stores the tokens and returns the base64 Account ID */
