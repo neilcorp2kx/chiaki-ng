@@ -43,6 +43,7 @@ class StreamMenuSheet(context: Context, parent: ViewGroup)
 		private set
 	private var open = false
 	private var wide: Boolean? = null
+	private var low: Boolean? = null
 
 	init
 	{
@@ -65,8 +66,9 @@ class StreamMenuSheet(context: Context, parent: ViewGroup)
 		showTransformMode()
 		root.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
 			val wide = v.width >= dp(640)
-			if(wide != this.wide)
-				v.post { arrange(wide) }
+			val low = v.height < dp(480)
+			if(wide != this.wide || low != this.low)
+				v.post { arrange(wide, low) }
 		}
 		binding.sheetScrollView.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> if(open) onTopChanged(v.top) }
 		ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
@@ -74,7 +76,7 @@ class StreamMenuSheet(context: Context, parent: ViewGroup)
 			binding.sheetLayout.setPadding(dp(20) + cutout.left, dp(20), dp(20) + cutout.right, dp(24) + cutout.bottom)
 			insets
 		}
-		arrange(false)
+		arrange(wide = false, low = false)
 	}
 
 	private fun dp(value: Int) = (value * density).toInt()
@@ -91,35 +93,46 @@ class StreamMenuSheet(context: Context, parent: ViewGroup)
 		binding.pictureTile.isChecked = transformMode != TransformMode.FIT
 	}
 
-	private fun arrange(wide: Boolean)
+	/** wide: status and actions in one row above four tiles. low: the graph beside the numbers, to cover less of the picture. */
+	private fun arrange(wide: Boolean, low: Boolean)
 	{
 		this.wide = wide
+		this.low = low
 		val match = LinearLayout.LayoutParams.MATCH_PARENT
 		val wrap = LinearLayout.LayoutParams.WRAP_CONTENT
-		val across = if(wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
-		binding.sheetLayout.orientation = across
-		binding.sheetLayout.gravity = if(wide) Gravity.CENTER_VERTICAL else Gravity.TOP
-		binding.tilesLayout.orientation = across
-		binding.actionsLayout.orientation = if(wide) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-		binding.statusLayout.layoutParams = if(wide) LinearLayout.LayoutParams(0, wrap, 1f) else LinearLayout.LayoutParams(match, wrap)
-		binding.tilesLayout.layoutParams = if(wide)
-			LinearLayout.LayoutParams(0, wrap, 2.3f).apply { marginStart = dp(16); marginEnd = dp(10) }
-		else
-			LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(16); bottomMargin = dp(14) }
-		binding.actionsLayout.layoutParams = LinearLayout.LayoutParams(if(wide) dp(142) else match, wrap)
-		for(tile in listOf(binding.touchButtonsTile, binding.touchpadTile, binding.microphoneTile, binding.pictureTile))
-			tile.textSize = if(wide) 14.5f else 15.5f
+		val beside = wide && low
+		binding.statusLayout.orientation = if(beside) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+		binding.numbersLayout.layoutParams = LinearLayout.LayoutParams(if(beside) 0 else match, wrap, if(beside) 1f else 0f)
+		binding.delayLayout.layoutParams = LinearLayout.LayoutParams(if(beside) 0 else match, wrap, if(beside) 1f else 0f).apply {
+			if(beside) marginStart = dp(16)
+		}
+
+		binding.tilesLayout.orientation = if(wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+		binding.tilesLayout.layoutParams = LinearLayout.LayoutParams(match, wrap).apply {
+			topMargin = dp(16)
+			if(!wide) bottomMargin = dp(14)
+		}
 		val rows = listOf(binding.firstRow, binding.secondRow)
 		rows.forEachIndexed { i, row ->
 			row.layoutParams = LinearLayout.LayoutParams(if(wide) 0 else match, if(wide) match else wrap, if(wide) 1f else 0f).apply {
 				if(i > 0 && wide) marginStart = dp(8) else if(i > 0) topMargin = dp(8)
 			}
 		}
-		val actions = listOf(binding.arrangeButton, binding.leaveButton)
-		actions.forEachIndexed { i, button ->
-			button.layoutParams = LinearLayout.LayoutParams(if(wide) match else 0, wrap, if(wide) 0f else 1f).apply {
-				if(i > 0 && wide) topMargin = dp(8) else if(i > 0) marginStart = dp(8)
+
+		val actions = binding.actionsLayout
+		val parent = if(wide) binding.topLayout else binding.sheetLayout
+		if(actions.parent !== parent)
+		{
+			(actions.parent as ViewGroup).removeView(actions)
+			parent.addView(actions)
+		}
+		actions.layoutParams = LinearLayout.LayoutParams(if(wide) wrap else match, wrap).apply { if(wide) marginStart = dp(20) }
+		listOf(binding.arrangeButton, binding.leaveButton).forEachIndexed { i, button ->
+			button.layoutParams = LinearLayout.LayoutParams(if(wide) wrap else 0, wrap, if(wide) 0f else 1f).apply {
+				if(i > 0) marginStart = dp(8)
 			}
+			val side = dp(if(wide) 20 else 12)
+			button.setPadding(side, button.paddingTop, side, button.paddingBottom)
 		}
 		binding.sheetScrollView.layoutParams = (binding.sheetScrollView.layoutParams as FrameLayout.LayoutParams).apply {
 			width = match
