@@ -44,6 +44,7 @@ class StreamMenuSheet(context: Context, parent: ViewGroup)
 	private var open = false
 	private var wide: Boolean? = null
 	private var low: Boolean? = null
+	private var evenActions: Boolean? = null
 
 	init
 	{
@@ -67,8 +68,9 @@ class StreamMenuSheet(context: Context, parent: ViewGroup)
 		root.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
 			val wide = v.width >= dp(640)
 			val low = v.height < dp(480)
-			if(wide != this.wide || low != this.low)
-				v.post { arrange(wide, low) }
+			val evenActions = actionsFitEvenly()
+			if(wide != this.wide || low != this.low || evenActions != this.evenActions)
+				v.post { arrange(wide, low, evenActions) }
 		}
 		binding.sheetScrollView.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> if(open) onTopChanged(v.top) }
 		ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
@@ -76,7 +78,7 @@ class StreamMenuSheet(context: Context, parent: ViewGroup)
 			binding.sheetLayout.setPadding(dp(20) + cutout.left, dp(20), dp(20) + cutout.right, dp(24) + cutout.bottom)
 			insets
 		}
-		arrange(wide = false, low = false)
+		arrange(wide = false, low = false, evenActions = true)
 	}
 
 	private fun dp(value: Int) = (value * density).toInt()
@@ -93,11 +95,20 @@ class StreamMenuSheet(context: Context, parent: ViewGroup)
 		binding.pictureTile.isChecked = transformMode != TransformMode.FIT
 	}
 
-	/** wide: status and actions in one row above four tiles. low: the graph beside the numbers, to cover less of the picture. */
-	private fun arrange(wide: Boolean, low: Boolean)
+	/** With large text the longer label does not fit in half the width */
+	private fun actionsFitEvenly(): Boolean
+	{
+		val sheet = binding.sheetLayout
+		val half = (sheet.width - sheet.paddingLeft - sheet.paddingRight - dp(8)) / 2
+		return listOf(binding.arrangeButton, binding.leaveButton).all { it.paint.measureText(it.text.toString()) + 2 * dp(12) < half }
+	}
+
+	/** wide: status and actions in one row above four tiles. low: the graph beside the numbers, to cover less of the picture. evenActions: both buttons equally wide on narrow screens. */
+	private fun arrange(wide: Boolean, low: Boolean, evenActions: Boolean)
 	{
 		this.wide = wide
 		this.low = low
+		this.evenActions = evenActions
 		val match = LinearLayout.LayoutParams.MATCH_PARENT
 		val wrap = LinearLayout.LayoutParams.WRAP_CONTENT
 		val beside = wide && low
@@ -128,7 +139,7 @@ class StreamMenuSheet(context: Context, parent: ViewGroup)
 		}
 		actions.layoutParams = LinearLayout.LayoutParams(if(wide) wrap else match, wrap).apply { if(wide) marginStart = dp(20) }
 		listOf(binding.arrangeButton, binding.leaveButton).forEachIndexed { i, button ->
-			button.layoutParams = LinearLayout.LayoutParams(if(wide) wrap else 0, wrap, if(wide) 0f else 1f).apply {
+			button.layoutParams = LinearLayout.LayoutParams(if(wide || !evenActions) wrap else 0, wrap, if(wide) 0f else 1f).apply {
 				if(i > 0) marginStart = dp(8)
 			}
 			val side = dp(if(wide) 20 else 12)

@@ -69,7 +69,8 @@ class ConsoleChipView(context: Context): AppCompatTextView(context)
 		includeFontPadding = false
 		minHeight = size
 		minWidth = size
-		maxWidth = (190 * density).toInt()
+		// Room for as many letters with large text
+		maxWidth = (190 / 15.5f * textSize).toInt()
 		setPadding((26 * density).toInt(), 0, (14 * density).toInt(), 0)
 	}
 

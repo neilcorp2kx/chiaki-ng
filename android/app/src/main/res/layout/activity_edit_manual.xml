@@ -67,7 +67,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:editable="false"
-                    android:maxLines="1" /> <!-- editable is deprecated, but there is no alternative -->
+                    android:maxLines="2" /> <!-- editable is deprecated, but there is no alternative -->
             </com.google.android.material.textfield.TextInputLayout>
 
             <com.google.android.material.button.MaterialButton

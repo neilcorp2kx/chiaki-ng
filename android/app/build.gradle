@@ -75,6 +75,12 @@ android {
         }
     }
 
+    testOptions {
+        unitTests {
+            includeAndroidResources = true // ScreenLayoutTest lays out the real screens
+        }
+    }
+
     signingConfigs {
         release
     }
@@ -134,4 +140,5 @@ dependencies {
     implementation libs.oboe
 
     testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.16.1'
 }

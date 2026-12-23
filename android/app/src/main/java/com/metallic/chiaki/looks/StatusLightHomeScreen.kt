@@ -40,7 +40,8 @@ class StatusLightHomeScreen(activity: Activity, actions: HomeActions): HomeScree
 		}
 		binding.root.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
 			// Narrow screens (folded): icon-only header buttons
-			val narrow = v.width / v.resources.displayMetrics.density < 600f
+			// Larger text needs more room for the labels
+			val narrow = v.width / v.resources.displayMetrics.density < 600f * v.resources.configuration.fontScale
 			for(button in listOf(binding.cloudButton, binding.findButton, binding.addButton))
 			{
 				val label = button.tag as? CharSequence ?: button.text.also { button.tag = it }

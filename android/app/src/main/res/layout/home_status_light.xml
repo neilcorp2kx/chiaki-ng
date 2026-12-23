@@ -36,7 +36,7 @@
                 android:textSize="28sp"
                 android:maxLines="1"
                 app:autoSizeMaxTextSize="28sp"
-                app:autoSizeMinTextSize="14sp"
+                app:autoSizeMinTextSize="14dp"
                 app:autoSizeStepGranularity="1sp"
                 app:autoSizeTextType="uniform"
                 android:accessibilityHeading="true" />
