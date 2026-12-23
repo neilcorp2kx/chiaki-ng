@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds libchiaki-core-jni.so and its dependencies for one ABI.
 # Usage: build.sh deps|lib <arm64-v8a|x86_64>
-# Environment: CORE_DEMO=ON (test clips instead of a console, see src/demo.hpp), WORK (build directory), CORE_DIR (chiaki-ng-core), CURL_DIR, OBOE_DIR,
+# Environment: CORE_DEMO=ON (test clips instead of a console, see src/demo.hpp), WORK (build directory), CORE_DIR (chiaki-ng-core), CURL_DIR,
 #   ANDROID_NDK, CMAKE (3.24 or newer), NINJA, JOBS
 set -euo pipefail
 STEP=$1 ABI=$2
@@ -9,10 +9,13 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
 : "${WORK:?}" "${CORE_DIR:?}" "${ANDROID_NDK:?}"
 CURL_DIR=${CURL_DIR:-$REPO/third-party/curl}
-OBOE_DIR=${OBOE_DIR:-$REPO/android/app/src/main/cpp/oboe}
 CMAKE=${CMAKE:-cmake} NINJA=${NINJA:-ninja} JOBS=${JOBS:-8} API=24
 OPENSSL=openssl-3.5.10 OPUS=opus-1.5.2
 OPUS_SHA256=65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1
+OPENSSL_SHA256=809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
+# Newer than the app's own Oboe: its error thread shares ownership of the stream.
+OBOE=oboe-1.10.0
+OBOE_SHA256=0e4245f8860c4287040a5d76501c588490bcc9cb57614c486c0c201a5dde3e9f
 case $ABI in
 	arm64-v8a) OPENSSL_TARGET=android-arm64 ;;
 	x86_64) OPENSSL_TARGET=android-x86_64 ;;
@@ -27,6 +30,10 @@ TOOLCHAIN=(-G Ninja "-DCMAKE_MAKE_PROGRAM=$NINJA" "-DCMAKE_TOOLCHAIN_FILE=$ANDRO
 deps()
 {
 	cd "$OUT"
+	curl -fsSL -o "$OBOE.tar.gz" "https://github.com/google/oboe/archive/refs/tags/${OBOE#oboe-}.tar.gz"
+	echo "$OBOE_SHA256  $OBOE.tar.gz" | sha256sum -c -
+	tar xf "$OBOE.tar.gz"
+
 	curl -fsSLO "https://github.com/xiph/opus/releases/download/v1.5.2/$OPUS.tar.gz"
 	echo "$OPUS_SHA256  $OPUS.tar.gz" | sha256sum -c -
 	tar xf "$OPUS.tar.gz"
@@ -35,8 +42,7 @@ deps()
 
 	local url=https://github.com/openssl/openssl/releases/download/$OPENSSL
 	curl -fsSLO "$url/$OPENSSL.tar.gz"
-	curl -fsSLO "$url/$OPENSSL.tar.gz.sha256"
-	echo "$(grep -oE '[0-9a-f]{64}' "$OPENSSL.tar.gz.sha256")  $OPENSSL.tar.gz" | sha256sum -c -
+	echo "$OPENSSL_SHA256  $OPENSSL.tar.gz" | sha256sum -c -
 	tar xf "$OPENSSL.tar.gz"
 	(
 		cd "$OPENSSL"
@@ -64,7 +70,7 @@ lib()
 	# FindCURL looks for the protocols WS and WSS, which it does not know, among the features.
 	grep -qE '^supported_features=.* WSS$' "$PKG_CONFIG_LIBDIR/libcurl.pc" ||
 		sed -i -E 's/^supported_features=.*/& WS WSS/' "$PKG_CONFIG_LIBDIR/libcurl.pc"
-	"$CMAKE" -S "$HERE" -B "$OUT/lib" "${TOOLCHAIN[@]}" "-DCORE_DIR=$CORE_DIR" "-DOBOE_DIR=$OBOE_DIR" \
+	"$CMAKE" -S "$HERE" -B "$OUT/lib" "${TOOLCHAIN[@]}" "-DCORE_DIR=$CORE_DIR" "-DOBOE_DIR=$OUT/$OBOE" \
 		"-DOPENSSL_ROOT_DIR=$PREFIX" -DOPENSSL_USE_STATIC_LIBS=ON -DCURL_NO_CURL_CMAKE=ON "-DCORE_DEMO=${CORE_DEMO:-OFF}"
 	"$CMAKE" --build "$OUT/lib" -j "$JOBS" --target chiaki-core-jni
 	mkdir -p "$REPO/android/app/src/main/jniLibs/$ABI"

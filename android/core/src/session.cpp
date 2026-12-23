@@ -432,14 +432,14 @@ private:
 	void on_stream_description(const media::StreamDescription &) override {}
 	media::VideoResult on_video(const media::VideoUnit &unit) override
 	{
+		bool kept = true;
 		if(unit.profile_changed())
-			video_.set_header(unit.profile_header());
+			kept = video_.set_header(unit.profile_header());
 		if(unit.frame().profile_header())
-		{
-			video_.set_header(unit.frame().bytes());
-			return {};
-		}
-		if(!video_.submit(unit.frame().bytes()))
+			kept = video_.set_header(unit.frame().bytes()) && kept;
+		else
+			kept = video_.submit(unit.frame().bytes()) && kept;
+		if(!kept)
 			return {.verdict = media::VideoVerdict::dropped};
 		return {};
 	}

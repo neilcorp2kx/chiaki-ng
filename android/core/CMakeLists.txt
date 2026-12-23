@@ -17,8 +17,6 @@ set_target_properties(CURL::libcurl PROPERTIES IMPORTED_GLOBAL ON)
 
 add_subdirectory("${CORE_DIR}" core EXCLUDE_FROM_ALL)
 add_subdirectory("${OBOE_DIR}" oboe EXCLUDE_FROM_ALL)
-# The pinned Oboe uses assert() without including it.
-target_compile_options(oboe PRIVATE "SHELL:-include cassert")
 
 add_library(chiaki-core-jni SHARED src/session.cpp src/video.cpp src/audio.cpp src/log.cpp)
 option(CORE_DEMO "Test builds: play a clip when the host is demo:<file>" OFF)

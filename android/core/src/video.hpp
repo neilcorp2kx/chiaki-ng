@@ -35,7 +35,8 @@ public:
 	/// Takes ownership of window (may be null: decoding stops until there is a surface again).
 	void set_window(ANativeWindow *window);
 	/// Codec parameter sets, sent ahead of the frames that follow.
-	void set_header(std::span<const std::byte> header);
+	/// Returns false when the queue was full and the frames in it were dropped.
+	bool set_header(std::span<const std::byte> header);
 	/// Returns false when the frame was dropped.
 	bool submit(std::span<const std::byte> frame);
 	uint64_t frames_rendered() const { return rendered_; }

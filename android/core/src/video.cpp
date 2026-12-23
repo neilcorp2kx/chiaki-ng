@@ -110,15 +110,18 @@ void VideoDecoder::close()
 	window_ = nullptr;
 }
 
-void VideoDecoder::set_header(std::span<const std::byte> header)
+bool VideoDecoder::set_header(std::span<const std::byte> header)
 {
 	const std::lock_guard lock(queue_mutex_);
 	header_.assign(header.begin(), header.end());
-	if(running_ && !header_.empty())
-	{
-		queue_.push_back(header_);
-		queue_cond_.notify_one();
-	}
+	if(!running_ || header_.empty())
+		return true;
+	const bool full = queue_.size() >= max_queued;
+	if(full)
+		queue_.clear();
+	queue_.push_back(header_);
+	queue_cond_.notify_one();
+	return !full;
 }
 
 bool VideoDecoder::submit(std::span<const std::byte> frame)

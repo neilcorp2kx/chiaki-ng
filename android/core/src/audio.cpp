@@ -16,7 +16,7 @@ AudioPlayer::~AudioPlayer()
 	}
 	cond_.notify_all();
 	thread_.join();
-	stream_ = nullptr; // closes it
+	close_output();
 }
 
 void AudioPlayer::push(const media::AudioUnit &unit)
@@ -60,13 +60,23 @@ void AudioPlayer::play(const media::AudioUnit &unit)
 	if(unit.kind != media::AudioUnit::Kind::samples)
 		return;
 	auto pcm = unit.bytes.empty() ? decoder_->conceal() : decoder_->decode(unit.bytes);
-	if(pcm)
-		write(pcm.value());
+	if(!pcm)
+		return;
+	if(output_ && output_->lost())
+	{
+		// The output goes away when the audio route changes (headphones, Bluetooth): open it again.
+		log_line('I', "audio: output lost, opening again");
+		open_output();
+	}
+	else if(!output_ && std::chrono::steady_clock::now() - output_tried_ > std::chrono::seconds(1))
+		open_output();
+	if(output_)
+		output_->write(pcm.value());
 }
 
 bool AudioPlayer::open(const media::AudioFormat &format, bool raw_pcm)
 {
-	stream_ = nullptr; // closes it
+	close_output();
 	decoder_.reset();
 	format_ = format;
 	raw_pcm_ = raw_pcm;
@@ -77,10 +87,15 @@ bool AudioPlayer::open(const media::AudioFormat &format, bool raw_pcm)
 		return false;
 	}
 	decoder_.emplace(std::move(decoder.value()));
-	read_ = 0;
-	written_ = 0;
-	samples_per_ms_ = decoder_->output_channels() * decoder_->sample_rate() / 1000;
+	open_output();
+	return true;
+}
 
+void AudioPlayer::open_output()
+{
+	close_output();
+	output_tried_ = std::chrono::steady_clock::now();
+	auto output = std::make_shared<Output>(decoder_->output_channels() * decoder_->sample_rate() / 1000);
 	oboe::AudioStreamBuilder builder;
 	builder.setDirection(oboe::Direction::Output)
 		->setPerformanceMode(oboe::PerformanceMode::LowLatency)
@@ -90,29 +105,32 @@ bool AudioPlayer::open(const media::AudioFormat &format, bool raw_pcm)
 		->setUsage(oboe::Usage::Game)
 		->setChannelCount(static_cast<int>(decoder_->output_channels()))
 		->setSampleRate(static_cast<int>(decoder_->sample_rate()))
-		->setCallback(this);
-	auto result = builder.openManagedStream(stream_);
+		->setDataCallback(output)
+		->setErrorCallback(output);
+	auto result = builder.openStream(stream_);
 	if(result == oboe::Result::OK)
 		result = stream_->requestStart();
 	if(result != oboe::Result::OK)
 	{
 		log_line('E', "audio: output failed: %s", oboe::convertToText(result));
-		stream_ = nullptr;
-	}
-	else
-		log_line('I', "audio: %zu channels at %u Hz", decoder_->output_channels(), decoder_->sample_rate());
-	return true;
-}
-
-void AudioPlayer::write(std::span<const int16_t> pcm)
-{
-	// The output goes away when the audio route changes (headphones, Bluetooth): open it again.
-	if(stream_ && stream_->getState() == oboe::StreamState::Disconnected)
-	{
-		log_line('I', "audio: output disconnected, opening again");
-		open(format_, raw_pcm_);
+		close_output();
 		return;
 	}
+	output_ = std::move(output);
+	log_line('I', "audio: %zu channels at %u Hz", decoder_->output_channels(), decoder_->sample_rate());
+}
+
+void AudioPlayer::close_output()
+{
+	// Oboe's error thread may still hold the stream; it is deleted when both have let go.
+	if(stream_)
+		stream_->close();
+	stream_.reset();
+	output_.reset();
+}
+
+void AudioPlayer::Output::write(std::span<const int16_t> pcm)
+{
 	const size_t written = written_.load(std::memory_order_relaxed);
 	const size_t room = ring_samples - (written - read_.load(std::memory_order_acquire));
 	if(pcm.size() > room)
@@ -122,17 +140,16 @@ void AudioPlayer::write(std::span<const int16_t> pcm)
 	written_.store(written + pcm.size(), std::memory_order_release);
 }
 
-oboe::DataCallbackResult AudioPlayer::onAudioReady(oboe::AudioStream *stream, void *data, int32_t frames)
+oboe::DataCallbackResult AudioPlayer::Output::onAudioReady(oboe::AudioStream *stream, void *data, int32_t frames)
 {
 	auto *out = static_cast<int16_t *>(data);
 	const auto channels = static_cast<size_t>(stream->getChannelCount());
 	const size_t wanted = static_cast<size_t>(frames) * channels;
 	size_t read = read_.load(std::memory_order_relaxed);
 	const size_t written = written_.load(std::memory_order_acquire);
-	const size_t per_ms = samples_per_ms_.load(std::memory_order_relaxed);
-	if(written - read > max_buffered_ms * per_ms)
+	if(written - read > max_buffered_ms * samples_per_ms_)
 	{
-		size_t drop = written - read - target_buffered_ms * per_ms;
+		size_t drop = written - read - target_buffered_ms * samples_per_ms_;
 		drop -= drop % channels;
 		read += drop;
 	}
