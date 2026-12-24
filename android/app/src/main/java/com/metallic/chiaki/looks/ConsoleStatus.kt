@@ -46,8 +46,19 @@ data class ConsoleStatus(
 				{
 					val wake = host.device.networkWakeupEnabled
 					light = if(wake) ConsoleLight.ON else ConsoleLight.OFF
-					state = context.getString(if(wake) R.string.console_state_psn else R.string.console_state_psn_no_wake)
-					route = context.getString(if(wake) R.string.console_route_psn else R.string.console_route_psn_no_wake)
+					// A registered console is looked for on this network first, see MainActivity.lookThenConnect
+					state = context.getString(when
+					{
+						!wake -> R.string.console_state_psn_no_wake
+						registered -> R.string.console_state_home_or_psn
+						else -> R.string.console_state_psn
+					})
+					route = context.getString(when
+					{
+						!wake -> R.string.console_route_psn_no_wake
+						registered -> R.string.console_route_home_or_psn
+						else -> R.string.console_route_psn
+					})
 					// Every PSN connection registers over PSN when needed, without a PIN.
 					action = if(registered) R.string.action_play else R.string.action_register_and_play
 				}

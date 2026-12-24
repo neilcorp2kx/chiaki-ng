@@ -62,6 +62,8 @@ class DiscoveryManager
 		const val PORT = 987
 		/** How long a console on the network gets to answer: four pings */
 		const val LOOK_MS = 2_000L
+		/** The least time when discovery is on already: Wi-Fi may have connected only just now */
+		const val LOOK_AGAIN_MS = 2 * 500L + 100L
 	}
 
 	private var discoveryService: DiscoveryService? = null
@@ -108,8 +110,9 @@ class DiscoveryManager
 		var found: DiscoveryHost? = null
 		try
 		{
-			// A search that has been running for a while would have found it already
-			found = discoveredHosts.firstOf(registeredHost, startedAt + LOOK_MS - SystemClock.elapsedRealtime())
+			// A search that has been running for a while would most likely have found it already
+			found = discoveredHosts.firstOf(registeredHost,
+				(startedAt + LOOK_MS - SystemClock.elapsedRealtime()).coerceAtLeast(LOOK_AGAIN_MS))
 		}
 		finally
 		{

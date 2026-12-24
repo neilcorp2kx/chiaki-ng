@@ -225,12 +225,16 @@
         <item quantity="one">You left here yesterday</item>
         <item quantity="other">You left here %d days ago</item>
     </plurals>
+    <string name="home_quality_short">Quality</string>
+    <string name="home_quality_both">Stream settings, %1$s at home, %2$s over PSN</string>
     <string name="home_quality">Stream settings, %s</string>
     <string name="home_console_options">Options for %s</string>
     <string name="home_add_tile">Add a console</string>
 
     <string name="console_state_ready">Ready to play</string>
     <string name="console_state_resting">Resting, wakes when you connect</string>
+    <string name="console_state_home_or_psn">Plays at home and away</string>
+    <string name="console_route_home_or_psn">Connects directly at home, over PSN elsewhere</string>
     <string name="console_state_psn">Plays over PSN</string>
     <string name="console_state_psn_no_wake">Plays over PSN when it is on</string>
     <string name="console_state_not_found">Not found on this network</string>

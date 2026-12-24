@@ -103,10 +103,16 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 			Shape.TALL -> minOf(width * 3 / 4, dp(400), CartridgeView.widthFor(height * 2 / 5))
 			Shape.COLUMN -> minOf(width - dp(2 * EDGE + CONSOLES + 32), dp(400), CartridgeView.widthFor(height / 2))
 			Shape.LOW -> minOf(width * 2 / 5, CartridgeView.widthFor(height - addTile.size - dp(14 + 12)))
-		}
+		}.coerceAtLeast(0)
 		val wanted = Arrangement(shape, cartridge)
 		if(wanted != arrangement)
 			arrange(wanted)
+	}
+
+	/** With a console chosen, unless the window is too low for it */
+	private fun showCartridge()
+	{
+		binding.cartridgeView.isVisible = items.getOrNull(chosenIndex) != null && arrangement.let { it == null || it.cartridgeWidth >= dp(64) }
 	}
 
 	private fun arrange(arrangement: Arrangement)
@@ -187,6 +193,7 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 			applyTo(binding.stageLayout)
 		}
 		binding.cartridgeView.cartridgeWidth = arrangement.cartridgeWidth
+		showCartridge()
 		binding.cartridgeView.cartridgeStart = dp(EDGE)
 		// The row scrolls out to the edges of the screen
 		val edge = if(shape == Shape.COLUMN) 0 else dp(EDGE)
@@ -341,7 +348,7 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 		}
 		val item = items.getOrNull(index)
 		showPicture(LastPictures.keyOf(item?.first?.registeredHost))
-		binding.cartridgeView.isVisible = item != null
+		showCartridge()
 		// While the picture of another console is read, there is no cartridge
 		item?.let { (_, status) -> binding.cartridgeView.show(picture?.bitmap, status.light) }
 		binding.secondaryButton.contentDescription = null
@@ -390,9 +397,20 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 		binding.heroAppTextView.isVisible = status.app != null
 		binding.primaryButton.text = status.action
 		val preferences = Preferences(activity)
-		val quality = activity.getString((if(item.first is PsnDisplayHost) preferences.remoteResolution else preferences.resolution).title)
-		binding.secondaryButton.text = quality
-		binding.secondaryButton.contentDescription = activity.getString(R.string.home_quality, quality)
+		val atHome = activity.getString(preferences.resolution.title)
+		val overPsn = activity.getString(preferences.remoteResolution.title)
+		val quality = if(item.first is PsnDisplayHost) overPsn else atHome
+		if(item.first is PsnDisplayHost && item.first.isRegistered && atHome != overPsn)
+		{
+			// Play finds out which way it connects, see MainActivity.lookThenConnect
+			binding.secondaryButton.setText(R.string.home_quality_short)
+			binding.secondaryButton.contentDescription = activity.getString(R.string.home_quality_both, atHome, overPsn)
+		}
+		else
+		{
+			binding.secondaryButton.text = quality
+			binding.secondaryButton.contentDescription = activity.getString(R.string.home_quality, quality)
+		}
 		binding.optionsButton.isVisible = status.hasOptions
 		binding.optionsButton.contentDescription = activity.getString(R.string.home_console_options, status.name)
 		binding.optionsButton.setOnClickListener { actions.options(item.first, it) }

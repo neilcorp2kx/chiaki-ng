@@ -421,6 +421,14 @@ class MainActivity : AppCompatActivity()
 
 	private fun hostTriggered(host: DisplayHost)
 	{
+		// Already on the way to a console: a second tap must not start another connection
+		if(lookJob?.isActive == true)
+			return
+		connectTo(host)
+	}
+
+	private fun connectTo(host: DisplayHost)
+	{
 		if(host is PsnDisplayHost)
 		{
 			val registration = host.registeredHost
@@ -474,8 +482,6 @@ class MainActivity : AppCompatActivity()
 	/** A console at home connects much faster directly than over PSN, so look for it on this network first */
 	private fun lookThenConnect(host: PsnDisplayHost, registeredHost: RegisteredHost)
 	{
-		if(lookJob?.isActive == true)
-			return
 		lookJob = lifecycleScope.launch {
 			// Most consoles answer at once; only say so if it takes longer
 			val message = launch {
@@ -495,7 +501,7 @@ class MainActivity : AppCompatActivity()
 				connectPsn(host.device, registeredHost)
 			else
 			{
-				hostTriggered(DiscoveredDisplayHost(registeredHost, found))
+				connectTo(DiscoveredDisplayHost(registeredHost, found))
 				// Waking it needs discovery until it is ready
 				if(found.state == DiscoveryHost.State.STANDBY)
 					wakeJob?.join()
