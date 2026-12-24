@@ -84,12 +84,15 @@ class PsnAccount private constructor(private val context: Context)
 
 	class UnauthorizedException(message: String): IOException(message)
 
-	private data class Tokens(val accessToken: String, val refreshToken: String, val expiresAtMs: Long, val accountId: String)
+	internal data class Tokens(val accessToken: String, val refreshToken: String, val expiresAtMs: Long, val accountId: String)
 
 	private val file get() = File(context.noBackupFilesDir, FILE_NAME)
 	private val legacyFile get() = File(context.noBackupFilesDir, LEGACY_FILE_NAME)
 	private val cipher = KeystoreCipher(KEY_ALIAS)
+	/** One call for a token at a time */
 	private val mutex = Mutex()
+	/** Guards tokens and their file. Never held during a call to PSN, so signing out does not wait for one. */
+	private val lock = Any()
 	@Volatile private var tokens: Tokens? = load()
 
 	val isSignedIn get() = tokens != null
@@ -101,20 +104,21 @@ class PsnAccount private constructor(private val context: Context)
 	val accessTokenExpiresAtMs get() = tokens?.expiresAtMs ?: 0L
 	val accountId: ByteArray? get() = tokens?.accountId?.let { Base64.decode(it, Base64.DEFAULT) }
 
-	/** Exchanges the code from the sign-in redirect, stores the tokens and returns the base64 Account ID */
-	suspend fun signIn(code: String): String = withContext(Dispatchers.IO) {
+	/** Exchanges the code from the sign-in redirect. Nothing is stored before signIn(), see PsnSignIn. */
+	internal suspend fun exchange(code: String): Tokens = withContext(Dispatchers.IO) {
 		mutex.withLock {
 			val token = tokenRequest("grant_type=authorization_code&code=" + URLEncoder.encode(code, "UTF-8"))
 			val accessToken = token.getString("access_token")
 			val userId = request("$TOKEN_URL/$accessToken", null).getString("user_id")
 			val accountId = Base64.encodeToString(accountIdFromUserId(userId), Base64.NO_WRAP)
-			save(Tokens(accessToken, token.getString("refresh_token"), expiresAt(token), accountId))
-			accountId
+			Tokens(accessToken, token.getString("refresh_token"), expiresAt(token), accountId)
 		}
 	}
 
-	fun signOut()
-	{
+	/** Stores what exchange() returned */
+	internal fun signIn(tokens: Tokens) = synchronized(lock) { save(tokens) }
+
+	fun signOut(): Unit = synchronized(lock) {
 		tokens = null
 		file.delete()
 		legacyFile.delete()
@@ -132,12 +136,20 @@ class PsnAccount private constructor(private val context: Context)
 			}
 			catch(e: UnauthorizedException)
 			{
-				signOut()
+				synchronized(lock) {
+					if(tokens === current)
+						signOut()
+				}
 				throw e
 			}
 			// The refresh token rotates, always keep the new one.
 			val refreshed = Tokens(token.getString("access_token"), token.optString("refresh_token", current.refreshToken), expiresAt(token), current.accountId)
-			save(refreshed)
+			synchronized(lock) {
+				// Signed out, or in again, while PSN answered: that stands
+				if(tokens !== current)
+					throw IOException("The PSN sign-in changed meanwhile")
+				save(refreshed)
+			}
 			refreshed.accessToken
 		}
 	}

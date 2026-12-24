@@ -32,6 +32,20 @@ class PsnSignInTest
 	}
 
 	@Test
+	fun theLastSignInOrOutStands()
+	{
+		val stored = mutableListOf<String>()
+		val first = PsnSignIn.begin()
+		val second = PsnSignIn.begin()
+		assertEquals(true, PsnSignIn.ifCurrent(second) { stored += "second" })
+		assertEquals(false, PsnSignIn.ifCurrent(first) { stored += "first" })
+		// Signing out begins a turn too
+		PsnSignIn.begin()
+		assertEquals(false, PsnSignIn.ifCurrent(second) { stored += "after signing out" })
+		assertEquals(listOf("second"), stored)
+	}
+
+	@Test
 	fun missesNothingElseForIt()
 	{
 		assertNull(PsnSignIn.npssoOf(null))

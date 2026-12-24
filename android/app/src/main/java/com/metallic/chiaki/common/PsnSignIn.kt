@@ -8,6 +8,7 @@ import com.metallic.chiaki.cloud.CloudAccount
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import java.io.IOException
 
 /**
  * The one PSN sign-in of the app. PSN gives out two keys for it: the token of PsnAccount only reaches the
@@ -32,25 +33,50 @@ object PsnSignIn
 	 * Account ID. Closing the page does not stop it halfway, with the keys of two accounts.
 	 */
 	suspend fun signIn(context: Context, code: String, cookies: String?): String = withContext(NonCancellable + Dispatchers.IO) {
-		val accountId = PsnAccount.get(context).signIn(code)
-		val more = CloudAccount.get(context)
-		// Never keep the key of whoever was signed in before
-		more.signOut()
-		val npsso = npssoOf(cookies)
-		if(npsso == null)
-			Log.w(TAG, "The sign-in page left no NPSSO")
-		// Remote Play works without it, and the app offers to sign in again where it is missed
-		try
-		{
-			if(npsso != null && CloudAccount.isAvailable)
-				more.signIn(npsso)
+		val turn = begin()
+		val account = PsnAccount.get(context)
+		val tokens = account.exchange(code)
+		val stored = ifCurrent(turn) {
+			account.signIn(tokens)
+			val more = CloudAccount.get(context)
+			// Never keep the key of whoever was signed in before
+			more.signOut()
+			val npsso = npssoOf(cookies)
+			if(npsso == null)
+				Log.w(TAG, "The sign-in page left no NPSSO")
+			// Remote Play works without it, and the app offers to sign in again where it is missed
+			try
+			{
+				if(npsso != null && CloudAccount.isAvailable)
+					more.signIn(npsso)
+			}
+			catch(e: Exception) { Log.e(TAG, "Could not store the NPSSO", e) }
 		}
-		catch(e: Exception) { Log.e(TAG, "Could not store the NPSSO", e) }
-		accountId
+		if(!stored)
+			throw IOException("Signed out, or in again, meanwhile")
+		tokens.accountId
 	}
 
+	/** Counts sign-ins and sign-outs, so that the last one stands when an earlier sign-in is still waiting for PSN */
+	private var turns = 0
+
+	@Synchronized
+	internal fun begin(): Int = ++turns
+
+	/** Runs the change unless somebody signed in or out since begin(). Returns whether it ran. */
+	@Synchronized
+	internal fun ifCurrent(turn: Int, change: () -> Unit): Boolean
+	{
+		if(turn != turns)
+			return false
+		change()
+		return true
+	}
+
+	@Synchronized
 	fun signOut(context: Context)
 	{
+		begin()
 		PsnAccount.get(context).signOut()
 		CloudAccount.get(context).signOut()
 	}
