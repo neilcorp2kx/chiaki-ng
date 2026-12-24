@@ -36,6 +36,11 @@ CloudAccount::SignIn CloudAccount::sign_in(const users::Npsso &npsso, const user
 	return SignIn::ok;
 }
 
+bool CloudAccount::remember(libchiaking::consoles::SavedConsole console, libchiaking::consoles::SavedPairing pairing)
+{
+	return consoles_.save(std::move(console)) && consoles_.save(std::move(pairing)) && library_->consoles().remember_saved();
+}
+
 static std::mutex current_mutex;
 static std::shared_ptr<CloudAccount> current_account;
 

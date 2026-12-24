@@ -8,10 +8,12 @@ import android.util.Log
 import com.metallic.chiaki.common.KeystoreCipher
 import com.metallic.chiaki.common.LogManager
 import com.metallic.chiaki.common.PsnAccount
+import com.metallic.chiaki.games.ConsoleGame
+import com.metallic.chiaki.games.GameArt
+import com.metallic.chiaki.games.StartOutcome
 import com.metallic.chiaki.lib.CloudLibrary
 import com.metallic.chiaki.trophies.GameTrophies
 import com.metallic.chiaki.trophies.RecentGame
-import com.metallic.chiaki.trophies.TrophiesBusyException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -21,6 +23,9 @@ import java.io.IOException
 
 /** PSN does not accept the stored sign-in any more */
 class CloudSignInExpiredException: IOException("The cloud sign-in has expired")
+
+/** PSN answers no more questions of this account for a while */
+class PsnBusyException: IOException("PSN is limiting requests")
 
 /**
  * The account whose trophies and played games the app shows, and that streams games from PlayStation's
@@ -55,6 +60,8 @@ class CloudAccount private constructor(private val context: Context)
 	private val file = File(context.noBackupFilesDir, "cloud_account.bin")
 	/** The last list of games, so the screen has something to show while the next one loads */
 	private val gamesFile = File(context.noBackupFilesDir, "cloud_games.tsv")
+	/** The games on the account's consoles, for the consoles screen before the next list is there */
+	private val consoleGamesFile = File(context.noBackupFilesDir, "console_games.tsv")
 	/** The lists chiaki-ng-core keeps */
 	private val storageDir = File(context.noBackupFilesDir, "cloud")
 	/** One call to PSN at a time */
@@ -78,6 +85,7 @@ class CloudAccount private constructor(private val context: Context)
 			CloudLibrary.close()
 		file.delete()
 		gamesFile.delete()
+		consoleGamesFile.delete()
 		storageDir.deleteRecursively()
 	}
 
@@ -161,18 +169,52 @@ class CloudAccount private constructor(private val context: Context)
 	suspend fun trophies(titleId: String): GameTrophies? =
 		ask { log -> CloudLibrary.trophies(titleId, log) }?.let { GameTrophies.parse(it) ?: throw IOException("PSN's trophies could not be read") }
 
-	/** The lines after "ok", or null for "none" */
-	private suspend fun ask(call: (String) -> String): List<String>? = withContext(Dispatchers.IO) {
+	/** The games of the last time, empty if there are none */
+	suspend fun savedConsoleGames(): List<ConsoleGame> = withContext(Dispatchers.IO) {
+		try { if(isSignedIn && consoleGamesFile.exists()) ConsoleGame.parse(consoleGamesFile.readText().lines()) else emptyList() }
+		catch(e: IOException) { emptyList() }
+	}
+
+	/** The games played lately on these PS5 consoles (MAC address as twelve hex digits, and name), the last one first for each */
+	suspend fun consoleGames(consoles: List<Pair<String, String>>): List<ConsoleGame>
+	{
+		val began = synchronized(lock) { epoch }
+		val text = consoles.joinToString("\n") { (mac, name) -> mac + "\t" + name.replace(Regex("[\t\n]"), " ") }
+		val games = ConsoleGame.parse(ask { log -> CloudLibrary.consoleGames(text, RECENT_GAMES, log) } ?: emptyList())
+		withContext(Dispatchers.IO) { ifCurrent(began) { consoleGamesFile.writeText(ConsoleGame.format(games)) } }
+		return games
+	}
+
+	/** The store's art of a game, or null if there is none */
+	suspend fun gameArt(conceptId: String): GameArt? =
+		ask { log -> CloudLibrary.gameArt(conceptId, log) }?.firstOrNull()?.let { GameArt.parse(it) }
+
+	/** Asks the console to start a game, up to ten seconds */
+	suspend fun startGame(game: ConsoleGame, consoleName: String): StartOutcome
+	{
+		var outcome = StartOutcome.STARTED
+		val lines = ask({ it == "late" || it == "refused" }) { log ->
+			CloudLibrary.startGame(game.console, consoleName, game.titleId, log).also {
+				if(it == "late") outcome = StartOutcome.LATE
+				if(it == "refused") outcome = StartOutcome.REFUSED
+			}
+		}
+		return if(lines == null) StartOutcome.NOT_THERE else outcome
+	}
+
+	/** The lines after "ok" or another word that is fine too, or null for "none" */
+	private suspend fun ask(isFine: (String) -> Boolean = { false }, call: (String) -> String): List<String>? = withContext(Dispatchers.IO) {
 		mutex.withLock {
 			val began = synchronized(lock) { epoch }
 			openLocked()
-			val lines = logged({ it.startsWith("ok") || it == "none" }, call).lines().filter { it.isNotEmpty() }
-			when(lines.firstOrNull())
+			val lines = logged({ it.startsWith("ok") || it == "none" || isFine(it) }, call).lines().filter { it.isNotEmpty() }
+			val word = lines.firstOrNull()
+			when
 			{
-				"ok" -> lines.drop(1)
-				"none" -> null
-				"busy" -> throw TrophiesBusyException()
-				"expired" ->
+				word == "ok" || word != null && isFine(word) -> lines.drop(1)
+				word == "none" -> null
+				word == "busy" -> throw PsnBusyException()
+				word == "expired" ->
 				{
 					ifCurrent(began) {
 						CloudLibrary.close()

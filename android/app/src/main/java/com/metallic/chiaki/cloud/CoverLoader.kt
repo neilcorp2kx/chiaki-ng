@@ -44,31 +44,39 @@ class CoverLoader(context: Context, private val scope: CoroutineScope)
 		view.setTag(R.id.cover_job, null)
 		val cached = url?.let { memory.get(it) }
 		view.setImageBitmap(cached)
-		if(url == null || cached != null || !url.startsWith("https://"))
+		if(url == null || cached != null)
 			return
-		view.setTag(R.id.cover_job, scope.launch {
-			val bitmap = permits.withPermit { withContext(Dispatchers.IO) { read(url) } } ?: return@launch
-			memory.put(url, bitmap)
-			view.setImageBitmap(bitmap)
-		})
+		view.setTag(R.id.cover_job, scope.launch { bitmap(url)?.let { view.setImageBitmap(it) } })
 	}
 
-	private fun read(url: String): Bitmap?
+	/** A picture at least this wide, if the store has it. Null if it cannot be loaded. */
+	suspend fun bitmap(url: String, width: Int = WIDTH): Bitmap?
 	{
-		val name = MessageDigest.getInstance("SHA-256").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }
+		val key = keyOf(url, width)
+		memory.get(key)?.let { return it }
+		if(!url.startsWith("https://"))
+			return null
+		return permits.withPermit { withContext(Dispatchers.IO) { read(url, width) } }?.also { memory.put(key, it) }
+	}
+
+	private fun keyOf(url: String, width: Int) = if(width == WIDTH) url else "$url $width"
+
+	private fun read(url: String, width: Int): Bitmap?
+	{
+		val name = MessageDigest.getInstance("SHA-256").digest(keyOf(url, width).toByteArray()).joinToString("") { "%02x".format(it) }
 		val file = File(dir, name)
 		return try
 		{
 			if(!file.exists())
-				download(url, file)
-			decode(file) ?: null.also { file.delete() }
+				download(url, width, file)
+			decode(file, width) ?: null.also { file.delete() }
 		}
 		catch(e: IOException) { null }
 	}
 
-	private fun download(url: String, file: File)
+	private fun download(url: String, width: Int, file: File)
 	{
-		val sized = if(url.startsWith(RESIZING_HOST) && '?' !in url) "$url?w=$WIDTH" else url
+		val sized = if(url.startsWith(RESIZING_HOST) && '?' !in url) "$url?w=$width" else url
 		val connection = URL(sized).openConnection() as HttpURLConnection
 		try
 		{
@@ -101,14 +109,14 @@ class CoverLoader(context: Context, private val scope: CoroutineScope)
 		finally { connection.disconnect() }
 	}
 
-	private fun decode(file: File): Bitmap?
+	private fun decode(file: File, width: Int): Bitmap?
 	{
 		val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
 		BitmapFactory.decodeFile(file.path, bounds)
 		if(bounds.outWidth <= 0)
 			return null
 		var sample = 1
-		while(bounds.outWidth / (sample * 2) >= WIDTH)
+		while(bounds.outWidth / (sample * 2) >= width)
 			sample *= 2
 		return BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
 	}

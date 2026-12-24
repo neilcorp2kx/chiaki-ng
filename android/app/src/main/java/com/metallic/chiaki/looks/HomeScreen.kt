@@ -6,6 +6,8 @@ import android.app.Activity
 import android.view.KeyEvent
 import android.view.View
 import com.metallic.chiaki.common.DisplayHost
+import com.metallic.chiaki.games.ConsoleGame
+import com.metallic.chiaki.games.GamePictures
 
 /** What the consoles screen can ask MainActivity to do. The same actions as the Classic look. */
 class HomeActions(
@@ -17,6 +19,11 @@ class HomeActions(
 	val openStreamSettings: () -> Unit,
 	/** The games to stream from the cloud, or null if this device cannot */
 	val openCloud: (() -> Unit)?,
+	/** Starts a game on the console and connects. lastPlayed may still be open there. */
+	val playGame: (host: DisplayHost, game: ConsoleGame, lastPlayed: ConsoleGame) -> Unit,
+	/** For the games of the consoles, null if this device cannot read them */
+	val pictures: GamePictures?,
+	val signIn: () -> Unit,
 	/** The console is not registered, but on the signed-in PSN account, so it registers without a PIN */
 	val registersOverPsn: (DisplayHost) -> Boolean)
 
@@ -32,6 +39,12 @@ abstract class HomeScreen(protected val activity: Activity, protected val action
 	abstract fun setDiscoveryActive(active: Boolean)
 	abstract fun setPsnSignedIn(signedIn: Boolean)
 	abstract fun setControllerConnected(connected: Boolean)
+
+	/** The games played lately, by the MAC address of their console as in LastPictures.keyOf */
+	open fun setGames(games: Map<String, List<ConsoleGame>>) {}
+
+	/** Signed in, but without what the games need */
+	open fun setGamesNeedSignIn(needed: Boolean) {}
 
 	/** The settings or the last pictures may have changed */
 	open fun refresh() {}

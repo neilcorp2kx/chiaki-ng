@@ -208,6 +208,9 @@ internal class CoreNative
 		@JvmStatic external fun cloudGamesProgress(): IntArray
 		@JvmStatic external fun recentGames(refresh: Boolean, most: Int, logFile: String): ByteArray
 		@JvmStatic external fun trophies(titleId: String, logFile: String): ByteArray
+		@JvmStatic external fun consoleGames(consoles: String, most: Int, logFile: String): ByteArray
+		@JvmStatic external fun gameArt(conceptId: String, logFile: String): ByteArray
+		@JvmStatic external fun startGame(mac: String, name: String, titleId: String, logFile: String): ByteArray
 	}
 }
 
@@ -253,6 +256,13 @@ object CloudLibrary
 	fun recentGames(refresh: Boolean, most: Int, logFile: String) = CoreNative.recentGames(refresh, most, logFile).toString(Charsets.UTF_8)
 	/** Blocks for the network. The first line says how it went, see trophies.cpp. */
 	fun trophies(titleId: String, logFile: String) = CoreNative.trophies(titleId, logFile).toString(Charsets.UTF_8)
+
+	/** Blocks for the network. The first line says how it went, see games.cpp. */
+	fun consoleGames(consoles: String, most: Int, logFile: String) = CoreNative.consoleGames(consoles, most, logFile).toString(Charsets.UTF_8)
+	/** Blocks for the network. The first line says how it went, see games.cpp. */
+	fun gameArt(conceptId: String, logFile: String) = CoreNative.gameArt(conceptId, logFile).toString(Charsets.UTF_8)
+	/** Blocks for the network, up to ten seconds. The line says how it went, see games.cpp. */
+	fun startGame(mac: String, name: String, titleId: String, logFile: String) = CoreNative.startGame(mac, name, titleId, logFile).toString(Charsets.UTF_8)
 
 	val progress get() = CoreNative.cloudGamesProgress().let { Progress(it[0], it[1], it[2].takeIf { n -> n >= 0 }) }
 }

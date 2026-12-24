@@ -31,7 +31,7 @@ class ShortWindowTest
 		val activity = Robolectric.buildActivity(ThemePreviewActivity::class.java,
 			Intent(app, ThemePreviewActivity::class.java).putExtra("look", "console_home").putExtra("screen", "home")).setup().get()
 		shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
-		return activity.window.decorView.findViewById(R.id.cartridgeView)
+		return activity.window.decorView.findViewById(R.id.pictureLayout)
 	}
 
 	@Test

@@ -83,7 +83,7 @@ class ScreenLayoutTest(private val look: String, private val screen: String, pri
 		@JvmStatic
 		@ParameterizedRobolectricTestRunner.Parameters(name = "{0} {1} {2} text {3}")
 		fun parameters() = listOf("console_home", "status_light").flatMap { look ->
-			(if(look == "console_home") listOf("home picture", "home resting", "trophies", "trophies games", "trophies sign in", "trophies none") else emptyList()).plus(listOf("home", "empty", "connect", "stream", "settings", "regist", "manual")).flatMap { screen ->
+			(if(look == "console_home") listOf("home picture", "home resting", "home games", "home games chosen", "home games long", "trophies", "trophies games", "trophies sign in", "trophies none") else emptyList()).plus(listOf("home", "empty", "connect", "stream", "settings", "regist", "manual")).flatMap { screen ->
 				SIZES.keys.flatMap { size -> listOf(1f, 1.5f).map { arrayOf(look, screen, size, it) } }
 			}
 		}
@@ -129,6 +129,16 @@ class ScreenLayoutTest(private val look: String, private val screen: String, pri
 		val most = if(size == "small landscape" && text > 1f) 0.7f else 0.5f
 		root.findViewById<View>(R.id.sheetScrollView)?.takeIf { root.width > root.height && it.height > root.height * most }?.let {
 			problems += "The stream menu covers ${it.height * 100 / root.height}% of the picture"
+		}
+		if(screen.startsWith("home games"))
+		{
+			val content = root.findViewById<View>(R.id.contentScrollView)
+			if(!(size == "small landscape" && text > 1f) && (content.canScrollVertically(1) || content.canScrollVertically(-1)))
+				problems += "The screen has to be scrolled"
+			if(root.findViewById<View>(R.id.gamesRecyclerView).visibility != View.VISIBLE)
+				problems += "No games"
+			if(screen != "home games" && root.findViewById<View>(R.id.gameFrameView).run { visibility != View.VISIBLE || width < 180 * resources.displayMetrics.density })
+				problems += "No frame around the chosen game"
 		}
 		if(withPicture)
 		{

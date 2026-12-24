@@ -15,6 +15,7 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.recyclerview.widget.RecyclerView
 import com.metallic.chiaki.R
 import com.metallic.chiaki.common.DiscoveredDisplayHost
 import com.metallic.chiaki.common.DisplayHost
@@ -29,6 +30,7 @@ import com.metallic.chiaki.lib.DiscoveryHost
 import com.metallic.chiaki.trophies.GameTrophies
 import com.metallic.chiaki.trophies.RecentGame
 import com.metallic.chiaki.trophies.Trophy
+import com.metallic.chiaki.games.ConsoleGame
 import com.metallic.chiaki.lib.PsnDevice
 import com.metallic.chiaki.lib.Target
 import android.util.Log
@@ -50,7 +52,7 @@ import com.metallic.chiaki.manualconsole.EditManualConsoleActivity
 
 /**
  * Debug builds only: the looks' screens with sample consoles, for screenshots without a console.
- * Extras: look (status_light, console_home), screen (home, empty, connect, stream, trophies [games, sign in, none], realstream, settings [category], regist, manual),
+ * Extras: look (status_light, console_home), screen (home [games [chosen, long]], empty, connect, stream, trophies [games, sign in, none], realstream, settings [category], regist, manual),
  * psn (connect over PSN, default true), step (freeze the connect screen at this status), controller,
  * picture (LastPictures key of the picture for connect and realstream).
  */
@@ -128,6 +130,7 @@ class ThemePreviewActivity: AppCompatActivity()
 			startActivity(Intent(this, StreamActivity::class.java)
 				.putExtra(StreamActivity.EXTRA_CONNECT_INFO, info)
 				.putExtra(StreamActivity.EXTRA_CONSOLE_NAME, "Test console")
+				.putExtra(StreamActivity.EXTRA_GAME, sampleGames()[1].takeIf { intent.getBooleanExtra("game", false) })
 				.putExtra(StreamActivity.EXTRA_PICTURE_KEY, intent.getStringExtra("picture"))
 				.putExtra(StreamActivity.EXTRA_DEBUG_PRETEND_CONNECTED, intent.getBooleanExtra("pretend", false)))
 			finish()
@@ -140,11 +143,11 @@ class ThemePreviewActivity: AppCompatActivity()
 		{
 			screen == "connect" -> showConnect(style)
 			overStream -> showStream(style)
-			else -> showHome(style, if(screen == "empty") emptyList() else sampleHosts())
+			else -> showHome(style, screen, if(screen == "empty") emptyList() else sampleHosts())
 		}
 	}
 
-	private fun showHome(style: AppStyle, hosts: List<DisplayHost>)
+	private fun showHome(style: AppStyle, screen: String, hosts: List<DisplayHost>)
 	{
 		val toast = { text: String -> Toast.makeText(this, text, Toast.LENGTH_SHORT).show() }
 		val home = HomeScreen.create(style, this, HomeActions(
@@ -154,11 +157,21 @@ class ThemePreviewActivity: AppCompatActivity()
 			toggleDiscovery = { toast("Find on network") },
 			openSettings = { toast("Settings") },
 			openStreamSettings = { toast("Stream settings") },
-			openCloud = {}, registersOverPsn = { it.name == "Bedroom PS5" }))
+			openCloud = if(screen.startsWith("home games")) null else ({}), registersOverPsn = { it.name == "Bedroom PS5" },
+			playGame = { host, game, last -> toast("Start ${game.name} on ${host.name}, last ${last.name}") },
+			pictures = SampleGamePictures(this), signIn = { toast("Sign in") }))
 		this.home = home
 		setContentView(home.root)
 		home.contentView.padForSystemBars()
+		if(screen.startsWith("home games"))
+			home.setGames(mapOf("443322110000" to sampleGames()))
 		home.setHosts(hosts)
+		// The first game, or the one with the long name and without pictures
+		val position = when(screen) { "home games chosen" -> 1; "home games long" -> 3; else -> 0 }
+		if(position > 0)
+			home.root.postDelayed({
+				home.root.findViewById<RecyclerView>(R.id.gamesRecyclerView).findViewHolderForAdapterPosition(position)?.itemView?.performClick()
+			}, 500)
 		home.setDiscoveryActive(true)
 		home.setPsnSignedIn(true)
 		LastPictures.changes.observe(this) { home.refresh() }
@@ -323,6 +336,9 @@ class ThemePreviewActivity: AppCompatActivity()
 		super.onDestroy()
 		handler.removeCallbacksAndMessages(null)
 	}
+
+	private fun sampleGames() = listOf("Lanternfall", "Harbour Lights", "The Long Way Round: Definitive Edition", "Copper & Salt", "Nine Winters", "Paper Rally")
+		.mapIndexed { i, name -> ConsoleGame("443322110000", "PPSA0000${i}_00", name, "sample", "$i", System.currentTimeMillis() - (i * 30 + 2) * 3600_000L) }
 
 	private fun showTrophies(screen: String, root: ViewGroup)
 	{

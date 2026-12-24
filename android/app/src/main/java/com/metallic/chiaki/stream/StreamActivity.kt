@@ -44,6 +44,10 @@ import java.util.Locale
 import kotlinx.coroutines.launch
 import com.metallic.chiaki.common.ext.viewModelFactory
 import com.metallic.chiaki.databinding.ActivityStreamBinding
+import com.metallic.chiaki.games.ConsoleGame
+import com.metallic.chiaki.games.GameLaunch
+import com.metallic.chiaki.games.StartOutcome
+import com.metallic.chiaki.games.StoreGamePictures
 import com.metallic.chiaki.lib.Codec
 import com.metallic.chiaki.lib.KeyboardEvent
 import com.metallic.chiaki.lib.LedColorEvent
@@ -58,6 +62,7 @@ import com.metallic.chiaki.touchcontrols.TouchpadOnlyFragment
 import com.metallic.chiaki.touchcontrols.ControlsEditorView
 import com.metallic.chiaki.touchcontrols.ControlsLayout
 import com.metallic.chiaki.regist.PsnLoginActivity
+import com.metallic.chiaki.trophies.RecentGame
 import com.metallic.chiaki.trophies.StreamTrophies
 import android.widget.CompoundButton
 import com.google.android.material.button.MaterialButtonToggleGroup
@@ -104,6 +109,8 @@ class StreamActivity : AppCompatActivity()
 		const val EXTRA_CONNECT_INFO = "connect_info"
 		/** Console name for the connecting screen, optional */
 		const val EXTRA_CONSOLE_NAME = "console_name"
+		/** ConsoleGame to start on the console */
+		const val EXTRA_GAME = "game"
 		/** LastPictures.keyOf the console, to show and keep the last picture of its stream */
 		const val EXTRA_PICTURE_KEY = "picture_key"
 		/** Debug builds only: show the stream screen as connected without a console, for UI tests */
@@ -152,9 +159,10 @@ class StreamActivity : AppCompatActivity()
 		connectScreen = ConnectScreen.create(appStyle, this, binding.connectContainer)?.also {
 			binding.connectContainer.addView(it.root)
 			binding.connectContainer.isVisible = true
-			it.show(consoleName, connectProgress)
+			it.show(shownName, connectProgress)
 		}
 		setupPicture()
+		setupGame()
 		if(!appStyle.isClassic)
 		{
 			StreamLook.styleStats(appStyle, binding.filterStatsTextView)
@@ -269,7 +277,7 @@ class StreamActivity : AppCompatActivity()
 		viewModel.session.status.observe(this, Observer { status ->
 			binding.statusTextView.text = status ?: ""
 			connectProgress.update(status)
-			connectScreen?.show(consoleName, connectProgress)
+			connectScreen?.show(shownName, connectProgress)
 		})
 		controllerFeedback = feedback
 		if(Preferences(this).rumbleEnabled)
@@ -300,7 +308,8 @@ class StreamActivity : AppCompatActivity()
 		if(key == null || appStyle != AppStyle.CONSOLE_HOME || !Preferences(this).keepLastPicture)
 			return
 		LastPictures.load(this, key) { picture ->
-			if(picture != null && !isDestroyed)
+			// Of another game, maybe
+			if(picture != null && !isDestroyed && game == null)
 				connectScreen?.setPicture(picture.bitmap)
 		}
 		pictureKeeper = PictureKeeper(this, key,
@@ -312,6 +321,31 @@ class StreamActivity : AppCompatActivity()
 	private var controllerFeedback: ControllerFeedback? = null
 
 	private val consoleName get() = intent.getStringExtra(EXTRA_CONSOLE_NAME)
+	private val game by lazy { IntentCompat.getParcelableExtra(intent, EXTRA_GAME, ConsoleGame::class.java) }
+	private val shownName get() = game?.name ?: consoleName
+	private var gameLaunch: GameLaunch? = null
+
+	private fun setupGame()
+	{
+		val game = game ?: return
+		if(!CloudAccount.isAvailable)
+			return
+		val account = CloudAccount.get(this)
+		gameLaunch = GameLaunch(lifecycleScope,
+			start = {
+				try { account.startGame(game, consoleName ?: "") in listOf(StartOutcome.STARTED, StartOutcome.LATE) }
+				catch(e: java.io.IOException)
+				{
+					Log.w("StreamActivity", "Could not start the game", e)
+					false
+				}
+			},
+			onFailed = { Toast.makeText(this, getString(R.string.game_not_started, consoleName ?: getString(R.string.console_unnamed), game.name), Toast.LENGTH_LONG).show() }
+		).also { it.begin() }
+		lifecycleScope.launch {
+			StoreGamePictures(applicationContext, lifecycleScope, account).artwork(game)?.let { connectScreen?.setPicture(it.background) }
+		}
+	}
 
 	private fun setupOverlay(): OverlayViews
 	{
@@ -342,7 +376,7 @@ class StreamActivity : AppCompatActivity()
 				val panel = TrophyPanel(this, parent)
 				parent.addView(panel.root, index + 1)
 				panel.onClose = { closeMenu() }
-				trophies = StreamTrophies(panel, CloudAccount.get(this), lifecycleScope, isPartial = { PsnSignIn.state(this) == PsnSignIn.State.NO_TROPHIES }) {
+				trophies = StreamTrophies(panel, CloudAccount.get(this), lifecycleScope, game?.let { RecentGame(it.titleId, it.name) }, isPartial = { PsnSignIn.state(this) == PsnSignIn.State.NO_TROPHIES }) {
 					trophiesSignIn.launch(Intent(this, PsnLoginActivity::class.java))
 				}
 				sheet.onTrophies = { showTrophies() }
@@ -971,6 +1005,7 @@ class StreamActivity : AppCompatActivity()
 		if(state == StreamStateConnected)
 		{
 			autoReconnect.onPlaying()
+			gameLaunch?.connected()
 			pictureKeeper?.start()
 			// Android needs a moment to change the rate
 			uiVisibilityHandler.removeCallbacks(logRefreshRate)
@@ -1064,6 +1099,7 @@ class StreamActivity : AppCompatActivity()
 
 			is StreamStateLoginPinRequest ->
 			{
+				gameLaunch?.passcodeAsked()
 				if(dialogContents != PinRequestDialog)
 				{
 					dialog?.dismiss()

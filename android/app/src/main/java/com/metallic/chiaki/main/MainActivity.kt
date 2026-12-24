@@ -37,6 +37,8 @@ import com.metallic.chiaki.common.*
 import com.metallic.chiaki.common.ext.putRevealExtra
 import com.metallic.chiaki.common.ext.viewModelFactory
 import com.metallic.chiaki.databinding.ActivityMainBinding
+import com.metallic.chiaki.games.ConsoleGame
+import com.metallic.chiaki.games.StoreGamePictures
 import com.metallic.chiaki.lib.ConnectInfo
 import com.metallic.chiaki.lib.CoreRegistration
 import com.metallic.chiaki.lib.DiscoveryHost
@@ -78,7 +80,7 @@ class MainActivity : AppCompatActivity()
 	{
 		appStyle = applyAppStyle()
 		super.onCreate(savedInstanceState)
-		viewModel = ViewModelProvider(this, viewModelFactory { MainViewModel(getDatabase(this), Preferences(this), PsnAccount.get(this)) })
+		viewModel = ViewModelProvider(this, viewModelFactory { MainViewModel(getDatabase(this), Preferences(this), PsnAccount.get(this), CloudAccount.get(this)) })
 			.get(MainViewModel::class.java)
 
 		viewModel.psnError.observe(this, Observer { error ->
@@ -104,6 +106,9 @@ class MainActivity : AppCompatActivity()
 				startActivity(Intent(this, SettingsActivity::class.java).putExtra(SettingsActivity.EXTRA_CATEGORY, "stream"))
 			},
 			openCloud = if(CloudAccount.OFFERED && CloudAccount.isAvailable) this::openCloud else null,
+			playGame = this::playGame,
+			pictures = if(CloudAccount.isAvailable) StoreGamePictures(applicationContext, lifecycleScope, CloudAccount.get(this)) else null,
+			signIn = { startActivity(Intent(this, PsnLoginActivity::class.java)) },
 			registersOverPsn = { host -> !host.isRegistered && host.isPS5 && viewModel.psnDeviceNamed(host.name) != null }))
 		this.home = home
 		setContentView(home.root)
@@ -111,6 +116,13 @@ class MainActivity : AppCompatActivity()
 		viewModel.displayHosts.observe(this, Observer { home.setHosts(it) })
 		viewModel.discoveryActive.observe(this, Observer { home.setDiscoveryActive(it) })
 		LastPictures.changes.observe(this, Observer { home.refresh() })
+		viewModel.games.observe(this, Observer {
+			home.setGames(it)
+			// PSN may just have refused the sign-in
+			home.setGamesNeedSignIn(PsnSignIn.state(this) == PsnSignIn.State.NO_TROPHIES)
+		})
+		// Another console may have been registered
+		viewModel.displayHosts.observe(this, Observer { viewModel.refreshGames() })
 		getSystemService(InputManager::class.java)?.registerInputDeviceListener(inputDeviceListener, null)
 	}
 
@@ -148,6 +160,7 @@ class MainActivity : AppCompatActivity()
 			return
 		}
 		home?.setPsnSignedIn(PsnAccount.get(this).isSignedIn)
+		home?.setGamesNeedSignIn(PsnSignIn.state(this) == PsnSignIn.State.NO_TROPHIES)
 		home?.refresh()
 		updateControllerConnected()
 	}
@@ -275,6 +288,8 @@ class MainActivity : AppCompatActivity()
 				viewModel.discoveryManager.active = wanted
 		}
 		viewModel.refreshPsnConsoles()
+		if(!appStyle.isClassic)
+			viewModel.refreshGames()
 	}
 
 	override fun onStop()
@@ -365,7 +380,7 @@ class MainActivity : AppCompatActivity()
 		}
 	}
 
-	private fun connectPsn(device: PsnDevice, registeredHost: RegisteredHost?)
+	private fun connectPsn(device: PsnDevice, registeredHost: RegisteredHost?, game: ConsoleGame? = null)
 	{
 		val psnAccount = PsnAccount.get(this)
 		lifecycleScope.launch {
@@ -413,29 +428,45 @@ class MainActivity : AppCompatActivity()
 			Intent(this@MainActivity, StreamActivity::class.java).let {
 				it.putExtra(StreamActivity.EXTRA_CONNECT_INFO, connectInfo)
 				it.putExtra(StreamActivity.EXTRA_CONSOLE_NAME, device.name)
+				it.putExtra(StreamActivity.EXTRA_GAME, game)
 				it.putExtra(StreamActivity.EXTRA_PICTURE_KEY, LastPictures.keyOf(registeredHost))
 				startActivity(it)
 			}
 		}
 	}
 
-	private fun hostTriggered(host: DisplayHost)
+	/** Starting another game than the last one may close that, with whatever was not saved */
+	private fun playGame(host: DisplayHost, game: ConsoleGame, lastPlayed: ConsoleGame)
+	{
+		if(game.titleId == lastPlayed.titleId)
+			return hostTriggered(host, game)
+		MaterialAlertDialogBuilder(this)
+			.setMessage(getString(R.string.game_switch_message, game.name, lastPlayed.name))
+			.setPositiveButton(R.string.game_switch_start) { _, _ -> hostTriggered(host, game) }
+			.setNegativeButton(android.R.string.cancel) { _, _ -> }
+			.show()
+	}
+
+	private fun hostTriggered(host: DisplayHost) = hostTriggered(host, null)
+
+	private fun hostTriggered(host: DisplayHost, game: ConsoleGame?)
 	{
 		// Already on the way to a console: a second tap must not start another connection
 		if(lookJob?.isActive == true)
 			return
-		connectTo(host)
+		connectTo(host, game)
 	}
 
-	private fun connectTo(host: DisplayHost)
+	/** game: to start on the console, see GameLaunch */
+	private fun connectTo(host: DisplayHost, game: ConsoleGame?)
 	{
 		if(host is PsnDisplayHost)
 		{
 			val registration = host.registeredHost
 			if(registration != null && isOnLocalNetwork())
-				lookThenConnect(host, registration)
+				lookThenConnect(host, registration, game)
 			else
-				connectPsn(host.device, registration)
+				connectPsn(host.device, registration, game)
 			return
 		}
 		val registeredHost = host.registeredHost
@@ -450,6 +481,7 @@ class MainActivity : AppCompatActivity()
 				Intent(this, StreamActivity::class.java).let {
 					it.putExtra(StreamActivity.EXTRA_CONNECT_INFO, connectInfo)
 					it.putExtra(StreamActivity.EXTRA_CONSOLE_NAME, host.name)
+					it.putExtra(StreamActivity.EXTRA_GAME, game)
 					it.putExtra(StreamActivity.EXTRA_PICTURE_KEY, LastPictures.keyOf(registeredHost))
 					startActivity(it)
 				}
@@ -480,7 +512,7 @@ class MainActivity : AppCompatActivity()
 	private var lookJob: Job? = null
 
 	/** A console at home connects much faster directly than over PSN, so look for it on this network first */
-	private fun lookThenConnect(host: PsnDisplayHost, registeredHost: RegisteredHost)
+	private fun lookThenConnect(host: PsnDisplayHost, registeredHost: RegisteredHost, game: ConsoleGame?)
 	{
 		lookJob = lifecycleScope.launch {
 			// Most consoles answer at once; only say so if it takes longer
@@ -498,10 +530,10 @@ class MainActivity : AppCompatActivity()
 				finally { message.cancel() }
 			Log.i("MainActivity", if(found != null) "Console found on this network, connecting directly" else "Console not on this network, connecting over PSN")
 			if(found == null)
-				connectPsn(host.device, registeredHost)
+				connectPsn(host.device, registeredHost, game)
 			else
 			{
-				connectTo(DiscoveredDisplayHost(registeredHost, found))
+				connectTo(DiscoveredDisplayHost(registeredHost, found), game)
 				// Waking it needs discovery until it is ready
 				if(found.state == DiscoveryHost.State.STANDBY)
 					wakeJob?.join()

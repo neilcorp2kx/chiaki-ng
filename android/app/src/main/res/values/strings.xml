@@ -24,13 +24,13 @@
     <string name="psn_sign_in_needed">Sign in to PSN again to play over PSN.</string>
     <string name="action_psn_sign_in">Sign in</string>
     <string name="preferences_psn_account_title">PSN Account</string>
-    <string name="preferences_psn_account_signed_out">Sign in once to play over PSN from anywhere, register consoles without a PIN and see your trophies</string>
+    <string name="preferences_psn_account_signed_out">Sign in once to play over PSN from anywhere, register consoles without a PIN and see your games and trophies</string>
     <string name="preferences_psn_account_signed_in">Signed in (Account ID %s). Tap to sign out</string>
-    <string name="preferences_psn_account_partial">Signed in for playing over PSN. Sign in once more to add your trophies</string>
-    <string name="preferences_psn_account_no_remote_play">Signed in for trophies. Sign in again to play over PSN</string>
+    <string name="preferences_psn_account_partial">Signed in for playing over PSN. Sign in once more to add your games and trophies</string>
+    <string name="preferences_psn_account_no_remote_play">Signed in for games and trophies. Sign in again to play over PSN</string>
     <string name="alert_message_psn_no_remote_play">PlayStation ended the sign-in for playing over PSN. Sign in again to bring it back, or sign out completely.</string>
-    <string name="alert_message_psn_partial">Sign in once more to add your trophies. After that, one sign-in covers everything.</string>
-    <string name="alert_message_psn_sign_out">Sign out of PSN? Playing over PSN and trophies stop working. Consoles stay registered for the local network.</string>
+    <string name="alert_message_psn_partial">Sign in once more to add your games and trophies. After that, one sign-in covers everything.</string>
+    <string name="alert_message_psn_sign_out">Sign out of PSN? Playing over PSN, your games and trophies stop working. Consoles stay registered for the local network.</string>
     <string name="action_psn_sign_out">Sign out</string>
     <string name="display_host_id_unregistered">ID: %s</string>
     <string name="display_host_id_registered">ID: %s (registered)</string>
@@ -59,7 +59,7 @@
     <string name="regist_psn_online_id_invalid">Please enter a valid PSN ID</string>
     <string name="action_psn_login">Sign in with PSN</string>
     <string name="title_psn_login">Sign in to PSN</string>
-    <string name="psn_login_note">One sign-in for Remote Play and your trophies. It stays encrypted on this phone and is used for nothing else.</string>
+    <string name="psn_login_note">One sign-in for Remote Play, your games and trophies. It stays encrypted on this phone and is used for nothing else.</string>
     <string name="psn_login_error_title">PSN sign-in failed</string>
     <string name="psn_login_error_no_code">The sign-in did not return an authorization code.</string>
     <string name="psn_login_success">Account ID filled in from PSN</string>
@@ -230,6 +230,27 @@
         <item quantity="one">You left here yesterday</item>
         <item quantity="other">You left here %d days ago</item>
     </plurals>
+    <string name="home_games_console">%s, connect to what is running</string>
+    <string name="home_games_choose_console">Consoles</string>
+    <string name="home_games_sign_in">Sign in once more to see your games</string>
+    <string name="home_game_continue">Continue</string>
+    <string name="home_game_wake_continue">Wake and continue</string>
+    <string name="home_played_now">Played just now</string>
+    <plurals name="home_played_minutes">
+        <item quantity="one">Played a minute ago</item>
+        <item quantity="other">Played %d minutes ago</item>
+    </plurals>
+    <plurals name="home_played_hours">
+        <item quantity="one">Played an hour ago</item>
+        <item quantity="other">Played %d hours ago</item>
+    </plurals>
+    <plurals name="home_played_days">
+        <item quantity="one">Played yesterday</item>
+        <item quantity="other">Played %d days ago</item>
+    </plurals>
+    <string name="game_switch_message">Start %1$s? If %2$s is still open on your PS5, it may be closed. Save there first if you are not sure.</string>
+    <string name="game_switch_start">Start</string>
+    <string name="game_not_started">%1$s did not start %2$s. You can start it there yourself.</string>
     <string name="home_quality_short">Quality</string>
     <string name="home_quality_both">Stream settings, %1$s at home, %2$s over PSN</string>
     <string name="home_quality">Stream settings, %s</string>

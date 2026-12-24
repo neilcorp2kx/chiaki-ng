@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
 // The trophies of the game being played, read with the app's cloud account (cloud.cpp).
 #include "account.hpp"
+#include "answers.hpp"
 #include "jni_text.hpp"
 #include "log.hpp"
 
@@ -17,21 +18,6 @@ namespace catalog = libchiaking::catalog;
 namespace trophies = libchiaking::trophies;
 namespace users = libchiaking::users;
 
-/// First line of an answer without data: "expired" when a new sign-in is needed, "busy" when PSN wants a break, or "failed"
-static std::string_view refusal(const char *what, const users::Unanswered &why)
-{
-	using Reason = users::Unanswered::Reason;
-	log_line('E', "trophies: no %s (reason %d, HTTP %d)", what, static_cast<int>(why.reason), why.http_status);
-	switch(why.reason)
-	{
-		case Reason::signed_out:
-		case Reason::sign_in_expired:
-		case Reason::store_access_lapsed: return "expired";
-		case Reason::rate_limited: return "busy";
-		default: return "failed";
-	}
-}
-
 static std::string_view grade(trophies::Grade grade)
 {
 	switch(grade)
@@ -43,9 +29,6 @@ static std::string_view grade(trophies::Grade grade)
 	}
 	return "bronze";
 }
-
-/// Empty when there is no number
-template<typename T> static std::string number(const std::optional<T> &value) { return value ? std::to_string(*value) : ""; }
 
 extern "C" {
 
@@ -66,7 +49,7 @@ JNIEXPORT jbyteArray JNICALL JNI_FCN(recentGames)(JNIEnv *env, jclass, jboolean 
 	const auto games = all.played_games(*account->player());
 	log_drain(account->stock());
 	if(!games)
-		return bytes_of(env, refusal("recent games", games.error().cause().value_or(users::Unanswered{})));
+		return bytes_of(env, refusal("trophies", "recent games", games.error().cause().value_or(users::Unanswered{})));
 	std::string lines = "ok\n";
 	for(int listed = 0; const auto &game : games.value())
 	{
@@ -95,7 +78,7 @@ JNIEXPORT jbyteArray JNICALL JNI_FCN(trophies)(JNIEnv *env, jclass, jstring titl
 	const auto found = account->library().trophies().current_trophies(*account->player(), *title);
 	log_drain(account->stock());
 	if(!found)
-		return bytes_of(env, refusal("trophies", found.error()));
+		return bytes_of(env, refusal("trophies", "trophies", found.error()));
 	if(!found.value())
 		return bytes_of(env, "none");
 	const auto &set = found.value()->title;

@@ -19,7 +19,7 @@ set_target_properties(CURL::libcurl PROPERTIES IMPORTED_GLOBAL ON)
 add_subdirectory("${CORE_DIR}" core EXCLUDE_FROM_ALL)
 add_subdirectory("${OBOE_DIR}" oboe EXCLUDE_FROM_ALL)
 
-add_library(chiaki-core-jni SHARED src/session.cpp src/default_route.cpp src/account.cpp src/cloud.cpp src/trophies.cpp src/video.cpp src/audio.cpp src/microphone.cpp src/log.cpp)
+add_library(chiaki-core-jni SHARED src/session.cpp src/default_route.cpp src/account.cpp src/cloud.cpp src/trophies.cpp src/games.cpp src/video.cpp src/audio.cpp src/microphone.cpp src/log.cpp)
 option(CORE_DEMO "Test builds: play a clip when the host is demo:<file>" OFF)
 if(CORE_DEMO)
 	target_sources(chiaki-core-jni PRIVATE src/demo.cpp)

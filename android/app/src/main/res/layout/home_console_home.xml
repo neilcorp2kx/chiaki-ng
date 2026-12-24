@@ -2,6 +2,7 @@
 <!-- Consoles screen of the Console home look: the chosen console with the last picture of its stream, and all
      consoles below it. ConsoleHomeScreen arranges stageLayout for each size of screen. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/homeRoot"
     android:layout_width="match_parent"
@@ -36,6 +37,24 @@
             android:orientation="horizontal"
             android:paddingStart="24dp"
             android:paddingEnd="16dp">
+
+            <!-- With games in the row below, the consoles are chosen here -->
+            <TextView
+                android:id="@+id/consoleButton"
+                style="@style/ConsoleHome.Pill.Glass"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="12dp"
+                android:background="@drawable/ch_pill_dark"
+                android:drawablePadding="6dp"
+                android:ellipsize="end"
+                android:maxWidth="230dp"
+                android:maxLines="1"
+                android:paddingStart="18dp"
+                android:paddingEnd="12dp"
+                android:visibility="gone"
+                app:drawableEndCompat="@drawable/ic_look_down"
+                tools:text="PS5-962" />
 
             <TextView
                 android:id="@+id/accountTextView"
@@ -78,10 +97,25 @@
             android:layout_weight="1"
             android:clipChildren="false">
 
-            <com.metallic.chiaki.looks.CartridgeView
-                android:id="@+id/cartridgeView"
+            <FrameLayout
+                android:id="@+id/pictureLayout"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content" />
+                android:layout_height="wrap_content"
+                android:clipChildren="false">
+
+                <com.metallic.chiaki.looks.CartridgeView
+                    android:id="@+id/cartridgeView"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="bottom" />
+
+                <com.metallic.chiaki.looks.GameFrameView
+                    android:id="@+id/gameFrameView"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="bottom|start"
+                    android:visibility="gone" />
+            </FrameLayout>
 
             <LinearLayout
                 android:id="@+id/heroLayout"
@@ -177,6 +211,14 @@
                     android:layout_height="wrap_content"
                     android:orientation="horizontal" />
             </HorizontalScrollView>
+
+            <com.metallic.chiaki.looks.GameRowView
+                android:id="@+id/gamesRecyclerView"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:clipToPadding="false"
+                android:focusable="false"
+                android:visibility="gone" />
         </androidx.constraintlayout.widget.ConstraintLayout>
 
         <TextView

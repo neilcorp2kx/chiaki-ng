@@ -9,16 +9,24 @@ import com.metallic.chiaki.common.*
 import com.metallic.chiaki.discovery.DiscoveryManager
 import com.metallic.chiaki.discovery.registrationOf
 import kotlinx.coroutines.Dispatchers
+import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
+import com.metallic.chiaki.cloud.CloudAccount
+import com.metallic.chiaki.cloud.CloudSignInExpiredException
+import com.metallic.chiaki.games.ConsoleGame
 import com.metallic.chiaki.lib.PsnDevice
+import com.metallic.chiaki.looks.LastPictures
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
 
-class MainViewModel(val database: AppDatabase, val preferences: Preferences, val psnAccount: PsnAccount): ViewModel()
+class MainViewModel(val database: AppDatabase, val preferences: Preferences, val psnAccount: PsnAccount, private val cloudAccount: CloudAccount): ViewModel()
 {
 	init
 	{
@@ -57,6 +65,56 @@ class MainViewModel(val database: AppDatabase, val preferences: Preferences, val
 				_psnError.value = e.message ?: e.toString()
 			}
 		}
+	}
+
+	private val _games = MutableLiveData<Map<String, List<ConsoleGame>>>(emptyMap())
+	/** The games played lately on the registered PS5 consoles, by their MAC address as in LastPictures.keyOf */
+	val games: LiveData<Map<String, List<ConsoleGame>>> get() = _games
+	private var gamesJob: Job? = null
+	private var gamesReadAt: Long? = null
+	private var gamesReadFor: List<Pair<String, String>> = emptyList()
+
+	/** Shows the games of the last time at once, and asks PSN for news unless it did so a moment ago */
+	fun refreshGames()
+	{
+		if(!CloudAccount.isAvailable || !cloudAccount.isSignedIn)
+		{
+			gamesJob?.cancel()
+			gamesReadAt = null
+			_games.value = emptyMap()
+			return
+		}
+		if(gamesJob?.isActive == true)
+			return
+		gamesJob = viewModelScope.launch {
+			val consoles = withContext(Dispatchers.IO) { database.registeredHostDao().getAll().first() }
+				.filter { it.target.isPS5 }
+				.mapNotNull { host -> LastPictures.keyOf(host)?.let { it to (host.serverNickname ?: "") } }
+			if(consoles.isEmpty())
+			{
+				_games.value = emptyMap()
+				return@launch
+			}
+			if(_games.value.isNullOrEmpty())
+				_games.value = cloudAccount.savedConsoleGames().groupBy { it.console }
+			val now = SystemClock.elapsedRealtime()
+			if(consoles == gamesReadFor && gamesReadAt.let { it != null && now - it < GAMES_FRESH_MS })
+				return@launch
+			try
+			{
+				_games.value = cloudAccount.consoleGames(consoles).groupBy { it.console }
+				gamesReadFor = consoles
+				gamesReadAt = now
+			}
+			catch(e: CloudSignInExpiredException) { _games.value = emptyMap() }
+			// The games of the last time are still good to have
+			catch(e: IOException) { Log.w("MainViewModel", "Could not read the games", e) }
+		}
+	}
+
+	private companion object
+	{
+		const val GAMES_FRESH_MS = 60_000L
 	}
 
 	/** The PSN console with this name, if signed in */

@@ -7,6 +7,7 @@ import android.util.Log
 import com.metallic.chiaki.R
 import com.metallic.chiaki.cloud.CloudAccount
 import com.metallic.chiaki.cloud.CloudSignInExpiredException
+import com.metallic.chiaki.cloud.PsnBusyException
 import com.metallic.chiaki.looks.TrophyPanel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -21,6 +22,8 @@ class StreamTrophies(
 	private val panel: TrophyPanel,
 	private val account: CloudAccount,
 	private val scope: CoroutineScope,
+	/** The game this stream was started with, if any */
+	launched: RecentGame?,
 	/** Whether the account is signed in for Remote Play only */
 	private val isPartial: () -> Boolean,
 	/** Opens the sign-in page, which hides the stream */
@@ -37,7 +40,7 @@ class StreamTrophies(
 	private var games: List<RecentGame> = emptyList()
 	private var gamesReadAt: Long? = null
 	/** The player's own choice. It stands until another game is the last one played. */
-	private var chosen: RecentGame? = null
+	private var chosen: RecentGame? = launched
 	private var shown: GameTrophies? = null
 	private var shownGame: RecentGame? = null
 
@@ -111,7 +114,7 @@ class StreamTrophies(
 				shown = null
 				panel.showMessage(R.string.trophies_expired, R.string.action_psn_sign_in, signIn)
 			}
-			catch(e: TrophiesBusyException) { panel.showMessage(R.string.trophies_busy) }
+			catch(e: PsnBusyException) { panel.showMessage(R.string.trophies_busy) }
 			catch(e: IOException)
 			{
 				Log.w(TAG, "Could not read the trophies", e)
@@ -120,6 +123,3 @@ class StreamTrophies(
 		}
 	}
 }
-
-/** PSN answers no more questions of this account for a while */
-class TrophiesBusyException: IOException("PSN is limiting requests")

@@ -154,6 +154,20 @@ object LastPictures
 		}
 	}
 
+	/** When a game was last played, in the same words */
+	fun playedText(context: Context, playedAtMs: Long, nowMs: Long = System.currentTimeMillis()): String
+	{
+		val (unit, count) = ago(playedAtMs, nowMs)
+		val plural = when(unit)
+		{
+			Ago.NOW -> return context.getString(R.string.home_played_now)
+			Ago.MINUTES -> R.plurals.home_played_minutes
+			Ago.HOURS -> R.plurals.home_played_hours
+			Ago.DAYS -> R.plurals.home_played_days
+		}
+		return context.resources.getQuantityString(plural, count, count)
+	}
+
 	fun leftText(context: Context, takenAtMs: Long, nowMs: Long = System.currentTimeMillis()): String
 	{
 		val (unit, count) = ago(takenAtMs, nowMs)

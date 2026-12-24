@@ -10,6 +10,7 @@ import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import android.view.LayoutInflater
 import android.view.View
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import androidx.constraintlayout.widget.ConstraintSet
 import androidx.constraintlayout.widget.ConstraintSet.BOTTOM
@@ -19,17 +20,27 @@ import androidx.constraintlayout.widget.ConstraintSet.TOP
 import androidx.core.content.ContextCompat
 import androidx.core.view.isInvisible
 import androidx.core.view.isVisible
+import androidx.core.view.updateLayoutParams
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.LinearLayoutManager
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.metallic.chiaki.R
 import com.metallic.chiaki.common.DiscoveredDisplayHost
 import com.metallic.chiaki.common.DisplayHost
 import com.metallic.chiaki.common.Preferences
 import com.metallic.chiaki.common.PsnDisplayHost
 import com.metallic.chiaki.databinding.HomeConsoleHomeBinding
+import com.metallic.chiaki.games.ConsoleGame
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Console home consoles screen: the chosen console with the last picture of its stream on a
- * cartridge, its name and Play, and a chip for every console. Choosing is by focus (D-pad)
- * or by a first tap; a second tap, or A, plays.
+ * cartridge, its name and Play, and a chip for every console. When PSN lists the games of the
+ * console, they take the place of the chips, and the consoles move into a menu at the top.
+ * Choosing is by focus (D-pad) or by a first tap; a second tap, or A, plays.
  */
 class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(activity, actions)
 {
@@ -59,8 +70,32 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 	private var chosenIndex = extraTiles.size - 1
 	private var hostsSet = false
 
+	private val scope = (activity as LifecycleOwner).lifecycleScope
+	/** The games of every console, see setGames */
+	private var games: Map<String, List<ConsoleGame>> = emptyMap()
+	private var gamesNeedSignIn = false
+	private var signedIn = true
+	private val rail = actions.pictures?.let { GameRailAdapter(scope, it, this::chooseGame, this::primaryAction) }
+	/** The title id of the chosen game, or null for the console itself */
+	private var chosenTitle: String? = null
+	private var artworkJob: Job? = null
+	/** Which game gameFrameView shows */
+	private var framed: ConsoleGame? = null
+
+	private fun gamesOf(item: Pair<DisplayHost, ConsoleStatus>?): List<ConsoleGame> =
+		if(rail == null || item == null || !item.first.isPS5) emptyList()
+		else LastPictures.keyOf(item.first.registeredHost)?.let { games[it] } ?: emptyList()
+
+	/** The games in the row now; empty while it shows the consoles */
+	private var shelf: List<ConsoleGame> = emptyList()
+	private val chosenGame get() = shelf.firstOrNull { it.titleId == chosenTitle }
+
 	init
 	{
+		binding.gamesRecyclerView.layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
+		binding.gamesRecyclerView.itemAnimator = null
+		binding.gamesRecyclerView.adapter = rail
+		binding.consoleButton.setOnClickListener { chooseConsole(it) }
 		binding.findButton.setOnClickListener { actions.toggleDiscovery() }
 		binding.settingsButton.setOnClickListener { actions.openSettings() }
 		binding.secondaryButton.setOnClickListener {
@@ -82,7 +117,8 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 	 * LOW: the cartridge at the left, name and Play beside it, the row of consoles below.
 	 */
 	private enum class Shape { TALL, COLUMN, LOW }
-	private data class Arrangement(val shape: Shape, val cartridgeWidth: Int)
+	/** cardSize: of a game in the row, or 0 with the row of consoles */
+	private data class Arrangement(val shape: Shape, val cartridgeWidth: Int, val frameWidth: Int, val cardSize: Int)
 	private var arrangement: Arrangement? = null
 
 	private fun arrangeForSize()
@@ -95,16 +131,20 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 		{
 			width < dp(600) -> Shape.TALL
 			binding.root.height < dp(480) -> Shape.LOW
-			(tiles.size + extraTiles.size) * (addTile.size + dp(8)) <= height - dp(2 * 22) -> Shape.COLUMN
+			shelf.isEmpty() && (tiles.size + extraTiles.size) * (addTile.size + dp(8)) <= height - dp(2 * 22) -> Shape.COLUMN
 			else -> Shape.TALL
 		}
+		val cardSize = if(shelf.isEmpty()) 0 else dp(if(shape == Shape.LOW) (if(height < dp(TIGHT)) 82 else 98) else if(width < dp(600)) 122 else 146)
+		val rowHeight = if(shelf.isEmpty()) addTile.size else cardSize
 		val cartridge = when(shape)
 		{
 			Shape.TALL -> minOf(width * 3 / 4, dp(400), CartridgeView.widthFor(height * 2 / 5))
 			Shape.COLUMN -> minOf(width - dp(2 * EDGE + CONSOLES + 32), dp(400), CartridgeView.widthFor(height / 2))
-			Shape.LOW -> minOf(width * 2 / 5, CartridgeView.widthFor(height - addTile.size - dp(14 + 12)))
+			Shape.LOW -> minOf(width * 2 / 5, CartridgeView.widthFor(height - rowHeight - dp(14 + 12)))
 		}.coerceAtLeast(0)
-		val wanted = Arrangement(shape, cartridge)
+		// As high as the cartridge, but wider
+		val frame = if(shelf.isEmpty()) 0 else minOf(CartridgeView.heightFor(cartridge) * 16 / 9, if(shape == Shape.LOW) width * 2 / 5 else width - dp(2 * EDGE))
+		val wanted = Arrangement(shape, cartridge, frame, cardSize)
 		if(wanted != arrangement)
 			arrange(wanted)
 	}
@@ -112,7 +152,10 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 	/** With a console chosen, unless the window is too low for it */
 	private fun showCartridge()
 	{
-		binding.cartridgeView.isVisible = items.getOrNull(chosenIndex) != null && arrangement.let { it == null || it.cartridgeWidth >= dp(64) }
+		binding.pictureLayout.isVisible = items.getOrNull(chosenIndex) != null && arrangement.let { it == null || it.cartridgeWidth >= dp(64) }
+		// Both keep their place, so that nothing jumps between a game and the console
+		binding.cartridgeView.isInvisible = chosenGame != null
+		binding.gameFrameView.visibility = if(shelf.isEmpty()) View.GONE else if(chosenGame == null) View.INVISIBLE else View.VISIBLE
 	}
 
 	private fun arrange(arrangement: Arrangement)
@@ -120,10 +163,14 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 		this.arrangement = arrangement
 		val shape = arrangement.shape
 		val parent = ConstraintSet.PARENT_ID
-		val cartridge = R.id.cartridgeView
+		val cartridge = R.id.pictureLayout
 		val hero = R.id.heroLayout
 		val play = R.id.actionsLayout
-		val consoles = R.id.tilesScrollView
+		val withGames = arrangement.cardSize > 0
+		binding.tilesScrollView.isVisible = !withGames
+		binding.gamesRecyclerView.isVisible = withGames
+		// The row at the bottom, or the column at the right
+		val consoles = if(withGames) R.id.gamesRecyclerView else R.id.tilesScrollView
 		val wrap = ConstraintSet.WRAP_CONTENT
 		val fill = ConstraintSet.MATCH_CONSTRAINT
 		ConstraintSet().apply {
@@ -138,7 +185,7 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 			}
 			// From the edge of the screen, in TALL to the other one
 			if(shape != Shape.TALL)
-				constrainWidth(cartridge, arrangement.cartridgeWidth + dp(2 * EDGE))
+				constrainWidth(cartridge, maxOf(arrangement.cartridgeWidth, arrangement.frameWidth) + dp(2 * EDGE))
 			else
 				connect(cartridge, END, parent, END)
 			connect(cartridge, START, parent, START)
@@ -195,13 +242,32 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 		binding.cartridgeView.cartridgeWidth = arrangement.cartridgeWidth
 		showCartridge()
 		binding.cartridgeView.cartridgeStart = dp(EDGE)
+		binding.gameFrameView.updateLayoutParams<FrameLayout.LayoutParams> {
+			width = arrangement.frameWidth
+			height = arrangement.frameWidth * 9 / 16
+			marginStart = dp(EDGE)
+		}
+		rail?.cardSize = arrangement.cardSize
+		// The cards have space for a ring around them
+		binding.gamesRecyclerView.setPadding(dp(EDGE - 5), 0, dp(EDGE - 5), 0)
 		// The row scrolls out to the edges of the screen
 		val edge = if(shape == Shape.COLUMN) 0 else dp(EDGE)
 		binding.tilesScrollView.setPadding(edge, 0, edge, 0)
 		binding.tilesLayout.orientation = if(shape == Shape.COLUMN) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-		binding.heroNameTextView.textSize = when(shape) { Shape.TALL -> 48f; Shape.COLUMN -> 60f; Shape.LOW -> 36f }
+		showNameSize()
 		scrolledTo = null
 		layoutTiles()
+	}
+
+	/** Names of games can be much longer than those of consoles */
+	private fun showNameSize()
+	{
+		val normal = when(arrangement?.shape) { Shape.COLUMN -> 60f; Shape.LOW -> if(arrangement?.cardSize == dp(82)) 28f else 36f; else -> 48f }
+		val name = binding.heroNameTextView
+		val long = chosenGame != null && name.text.length > 14
+		name.maxLines = if(long) 2 else 1
+		name.textSize = if(long) normal * 0.62f else normal
+		name.setLineSpacing(0f, if(long) 0.9f else 1f)
 	}
 
 	private fun dp(value: Int) = (value * activity.resources.displayMetrics.density).toInt()
@@ -260,6 +326,89 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 	}
 
 	override fun refresh() = show()
+
+	override fun setGames(games: Map<String, List<ConsoleGame>>)
+	{
+		if(games == this.games)
+			return
+		this.games = games
+		show()
+	}
+
+	override fun setGamesNeedSignIn(needed: Boolean)
+	{
+		gamesNeedSignIn = needed
+		showAccount()
+	}
+
+	/** Puts the games of the chosen console in the row, or the consoles if there are none */
+	private fun showShelf(item: Pair<DisplayHost, ConsoleStatus>?)
+	{
+		val wanted = gamesOf(item)
+		if(item != null)
+			rail?.show(item.second.name, item.second.light, picture?.bitmap, wanted)
+		if(wanted == shelf)
+			return
+		val hadFocus = binding.tilesScrollView.hasFocus() || binding.gamesRecyclerView.hasFocus()
+		shelf = wanted
+		if(chosenGame == null)
+			chosenTitle = null
+		val position = shelf.indexOfFirst { it.titleId == chosenTitle } + 1
+		rail?.choose(position)
+		showAccount()
+		arrangeForSize()
+		// The view with the focus is gone
+		if(hadFocus)
+			binding.root.post {
+				if(shelf.isEmpty()) (tiles + extraTiles).getOrNull(chosenIndex)?.requestFocus()
+				else binding.gamesRecyclerView.findViewHolderForAdapterPosition(position)?.itemView?.requestFocus()
+			}
+	}
+
+	private fun chooseGame(position: Int)
+	{
+		chosenTitle = shelf.getOrNull(position - 1)?.titleId
+		rail?.choose(position)
+		binding.gamesRecyclerView.smoothScrollToPosition(position)
+		show()
+	}
+
+	/** The consoles, while the games are in their place */
+	private fun chooseConsole(source: View)
+	{
+		val names = items.map { it.second.name } + activity.getString(R.string.home_add_console)
+		MaterialAlertDialogBuilder(activity)
+			.setTitle(R.string.home_games_choose_console)
+			.setItems(names.toTypedArray()) { _, which ->
+				if(which < items.size)
+				{
+					chosenTitle = null
+					choose(which)
+				}
+				else
+					actions.addConsole(source)
+			}
+			.setNegativeButton(android.R.string.cancel) { _, _ -> }
+			.show()
+	}
+
+	private fun showArtwork(game: ConsoleGame?)
+	{
+		if(game == framed)
+			return
+		framed = game
+		artworkJob?.cancel()
+		val pictures = actions.pictures
+		if(game == null || pictures == null)
+			return
+		binding.gameFrameView.showLoading()
+		artworkJob = scope.launch {
+			// Not for every game on the way when somebody runs through the row
+			delay(120)
+			val artwork = pictures.artwork(game)
+			binding.gameFrameView.show(if(artwork == null) pictures.cover(game) else null, artwork)
+		}
+	}
 
 	private val cloudChosen get() = cloudTile != null && chosenIndex == items.size
 
@@ -348,6 +497,9 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 		}
 		val item = items.getOrNull(index)
 		showPicture(LastPictures.keyOf(item?.first?.registeredHost))
+		showShelf(item)
+		val game = chosenGame
+		showArtwork(game)
 		showCartridge()
 		// While the picture of another console is read, there is no cartridge
 		item?.let { (_, status) -> binding.cartridgeView.show(picture?.bitmap, status.light) }
@@ -379,23 +531,33 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 		}
 		val (_, status) = item
 		binding.ambientView.warm = status.light == ConsoleLight.STANDBY
-		binding.heroNameTextView.text = status.name
+		binding.consoleButton.text = status.name
+		binding.consoleButton.contentDescription = activity.getString(R.string.home_games_choose_console) + ", " + status.name
+		binding.heroNameTextView.text = game?.name ?: status.name
+		showNameSize()
 		val lumen = ContextCompat.getColor(activity, if(status.light == ConsoleLight.STANDBY) R.color.ch_standby else R.color.ch_lumen)
 		binding.heroStateTextView.text = SpannableStringBuilder().apply {
 			// With the picture, how the console is reached only matters if something is in the way
-			val left = picture?.takeIf { status.light != ConsoleLight.OFF }
+			val left = picture?.takeIf { status.light != ConsoleLight.OFF && game == null }
 			val state = if(left != null && item.first is DiscoveredDisplayHost && status.light == ConsoleLight.ON)
 				activity.getString(R.string.home_ready_here) else status.state
 			append(state, ForegroundColorSpan(lumen), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
 			setSpan(StyleSpan(Typeface.BOLD), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
 			if(left != null)
 				append("\n").append(LastPictures.leftText(activity, left.takenAtMs))
+			else if(game?.playedAtMs != null)
+				append("\n").append(LastPictures.playedText(activity, game.playedAtMs))
 			else
 				append(". ").append(status.route)
 		}
 		binding.heroAppTextView.text = status.app
 		binding.heroAppTextView.isVisible = status.app != null
-		binding.primaryButton.text = status.action
+		binding.primaryButton.text = when
+		{
+			game == null || game != shelf.first() -> status.action
+			status.light == ConsoleLight.STANDBY -> activity.getString(R.string.home_game_wake_continue)
+			else -> activity.getString(R.string.home_game_continue)
+		}
 		val preferences = Preferences(activity)
 		val atHome = activity.getString(preferences.resolution.title)
 		val overPsn = activity.getString(preferences.remoteResolution.title)
@@ -425,7 +587,7 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 		else if(item == null)
 			actions.addConsole(source)
 		else
-			actions.play(item.first)
+			chosenGame?.let { actions.playGame(item.first, it, shelf.first()) } ?: actions.play(item.first)
 	}
 
 	override fun setDiscoveryActive(active: Boolean)
@@ -436,8 +598,19 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 
 	override fun setPsnSignedIn(signedIn: Boolean)
 	{
-		// Only worth saying when something is missing
-		binding.accountTextView.isInvisible = signedIn
+		this.signedIn = signedIn
+		showAccount()
+	}
+
+	/** Only worth saying when something is missing */
+	private fun showAccount()
+	{
+		val text = binding.accountTextView
+		binding.consoleButton.isVisible = shelf.isNotEmpty()
+		text.isInvisible = shelf.isNotEmpty() || signedIn && !gamesNeedSignIn
+		text.setText(if(signedIn && gamesNeedSignIn) R.string.home_games_sign_in else R.string.home_psn_signed_out)
+		text.setOnClickListener { actions.signIn() }
+		text.isFocusable = !text.isInvisible
 	}
 
 	override fun setControllerConnected(connected: Boolean)
@@ -457,7 +630,7 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 		}
 		if(isAddKey(keyCode))
 		{
-			actions.addConsole(addTile)
+			actions.addConsole(if(shelf.isEmpty()) addTile else binding.consoleButton)
 			return true
 		}
 		return false
@@ -465,6 +638,8 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 
 	companion object
 	{
+		/** Below the top row, with games: too low for cards and a name of the usual size */
+		private const val TIGHT = 312
 		/** Space at the sides, and the width of the column of consoles, in dp */
 		private const val EDGE = 24
 		private const val CONSOLES = 220

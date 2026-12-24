@@ -32,6 +32,8 @@ public:
 	libchiaking::ChiakiNg &library() { return *library_; }
 	const std::shared_ptr<libchiaking::users::PsUser> &player() const { return player_; }
 	libchiaking::platform::DefaultPlatform &stock() { return stock_; }
+	/// Makes a console known to the library, for as long as this object lives. Returns whether it is.
+	bool remember(libchiaking::consoles::SavedConsole console, libchiaking::consoles::SavedPairing pairing);
 
 	static std::shared_ptr<CloudAccount> current();
 	/// The previous account closes now, or when the last stream that uses it ends.
