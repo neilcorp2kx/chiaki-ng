@@ -115,6 +115,7 @@
     <string name="action_leave_rest">Rest mode</string>
     <string name="action_leave_keep_on">Keep on</string>
     <string name="keyboard_dialog_title">Text for the console</string>
+    <string name="looking_for_console">Looking for %s on your network…</string>
     <string name="waking_console">Waking %s…</string>
     <string name="waking_console_failed">%s did not wake up. Connect anyway?</string>
     <string name="action_connect_anyway">Connect anyway</string>

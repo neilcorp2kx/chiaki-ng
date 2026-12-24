@@ -8,6 +8,7 @@ import com.metallic.chiaki.common.ext.padForSystemBars
 import android.app.ActivityOptions
 import android.content.Intent
 import android.os.Bundle
+import android.util.Log
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
@@ -19,7 +20,10 @@ import androidx.lifecycle.lifecycleScope
 import android.widget.Toast
 import com.metallic.chiaki.lib.PsnDevice
 import com.metallic.chiaki.regist.PsnLoginActivity
+import com.metallic.chiaki.discovery.isOnLocalNetwork
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.Dispatchers
@@ -57,6 +61,7 @@ class MainActivity : AppCompatActivity()
 	{
 		/** The desktop GUI waits up to 25 s for a console to wake */
 		private const val WAKE_TIMEOUT_MS = 25_000L
+		private const val LOOK_MESSAGE_DELAY_MS = 400L
 	}
 
 	private lateinit var viewModel: MainViewModel
@@ -275,6 +280,7 @@ class MainActivity : AppCompatActivity()
 	override fun onStop()
 	{
 		super.onStop()
+		lookJob?.cancel()
 		viewModel.discoveryManager.pause()
 	}
 
@@ -417,7 +423,11 @@ class MainActivity : AppCompatActivity()
 	{
 		if(host is PsnDisplayHost)
 		{
-			connectPsn(host.device, host.registeredHost)
+			val registration = host.registeredHost
+			if(registration != null && isOnLocalNetwork())
+				lookThenConnect(host, registration)
+			else
+				connectPsn(host.device, registration)
 			return
 		}
 		val registeredHost = host.registeredHost
@@ -455,6 +465,41 @@ class MainActivity : AppCompatActivity()
 				if(host is ManualDisplayHost)
 					it.putExtra(RegistActivity.EXTRA_ASSIGN_MANUAL_HOST_ID, host.manualHost.id)
 				startActivity(it)
+			}
+		}
+	}
+
+	private var lookJob: Job? = null
+
+	/** A console at home connects much faster directly than over PSN, so look for it on this network first */
+	private fun lookThenConnect(host: PsnDisplayHost, registeredHost: RegisteredHost)
+	{
+		if(lookJob?.isActive == true)
+			return
+		lookJob = lifecycleScope.launch {
+			// Most consoles answer at once; only say so if it takes longer
+			val message = launch {
+				delay(LOOK_MESSAGE_DELAY_MS)
+				val dialog = MaterialAlertDialogBuilder(this@MainActivity)
+					.setMessage(getString(R.string.looking_for_console, host.device.name))
+					.setNegativeButton(android.R.string.cancel) { _, _ -> lookJob?.cancel() }
+					.setCancelable(false)
+					.show()
+				try { awaitCancellation() }
+				finally { dialog.dismiss() }
+			}
+			val found = try { viewModel.discoveryManager.look(registeredHost) }
+				finally { message.cancel() }
+			Log.i("MainActivity", if(found != null) "Console found on this network, connecting directly" else "Console not on this network, connecting over PSN")
+			if(found == null)
+				connectPsn(host.device, registeredHost)
+			else
+			{
+				hostTriggered(DiscoveredDisplayHost(registeredHost, found))
+				// Waking it needs discovery until it is ready
+				if(found.state == DiscoveryHost.State.STANDBY)
+					wakeJob?.join()
+				viewModel.discoveryManager.stopLooking()
 			}
 		}
 	}

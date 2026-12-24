@@ -2,6 +2,10 @@
 
 package com.metallic.chiaki.discovery
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.SystemClock
 import android.util.Log
 import com.metallic.chiaki.common.MacAddress
 import com.metallic.chiaki.common.RegisteredHost
@@ -13,6 +17,9 @@ import com.metallic.chiaki.lib.DiscoveryServiceOptions
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.withTimeoutOrNull
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
 
@@ -29,6 +36,22 @@ val DiscoveryHost.serverMac get() = this.hostId?.hexToByteArray()?.let {
  */
 fun List<RegisteredHost>.registrationOf(host: DiscoveryHost) = host.serverMac?.let { mac -> lastOrNull { it.serverMac == mac } }
 
+/** Waits up to [waitMs] for the console of this registration to answer. What was already found counts even without a wait. */
+suspend fun StateFlow<List<DiscoveryHost>>.firstOf(registeredHost: RegisteredHost, waitMs: Long): DiscoveryHost?
+{
+	val registration = listOf(registeredHost)
+	fun List<DiscoveryHost>.console() = firstOrNull { it.hostAddr != null && registration.registrationOf(it) != null }
+	return value.console() ?: withTimeoutOrNull(waitMs) { mapNotNull { it.console() }.first() }
+}
+
+/** Whether a console could be on the network this device uses: Wi-Fi or a cable, not mobile data */
+fun Context.isOnLocalNetwork(): Boolean
+{
+	val manager = getSystemService(ConnectivityManager::class.java) ?: return false
+	val capabilities = manager.getNetworkCapabilities(manager.activeNetwork) ?: return false
+	return capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+}
+
 class DiscoveryManager
 {
 	companion object
@@ -37,6 +60,8 @@ class DiscoveryManager
 		const val DROP_PINGS: ULong = 3U
 		const val PING_MS: ULong = 500U
 		const val PORT = 987
+		/** How long a console on the network gets to answer: four pings */
+		const val LOOK_MS = 2_000L
 	}
 
 	private var discoveryService: DiscoveryService? = null
@@ -51,6 +76,10 @@ class DiscoveryManager
 			updateService()
 		}
 	private var paused = false
+	private var startedAt = 0L
+
+	/** Looking for one console while [active] is off. Does not touch the user's setting; ends with [stopLooking] or [pause]. */
+	private var looking = false
 
 	private val _discoveredHosts = MutableStateFlow<List<DiscoveryHost>>(listOf())
 	val discoveredHosts: StateFlow<List<DiscoveryHost>> get() = _discoveredHosts.asStateFlow()
@@ -64,6 +93,35 @@ class DiscoveryManager
 	fun pause()
 	{
 		paused = true
+		looking = false
+		updateService()
+	}
+
+	/**
+	 * Looks for a registered console on the local network, also when [active] is off. If this finds it,
+	 * discovery stays on, so that a resting console can be woken, until [stopLooking].
+	 */
+	suspend fun look(registeredHost: RegisteredHost): DiscoveryHost?
+	{
+		looking = true
+		updateService()
+		var found: DiscoveryHost? = null
+		try
+		{
+			// A search that has been running for a while would have found it already
+			found = discoveredHosts.firstOf(registeredHost, startedAt + LOOK_MS - SystemClock.elapsedRealtime())
+		}
+		finally
+		{
+			if(found == null)
+				stopLooking()
+		}
+		return found
+	}
+
+	fun stopLooking()
+	{
+		looking = false
 		updateService()
 	}
 
@@ -84,8 +142,10 @@ class DiscoveryManager
 
 	private fun updateService()
 	{
-		if(active && !paused && discoveryService == null)
+		val wanted = (active || looking) && !paused
+		if(wanted && discoveryService == null)
 		{
+			startedAt = SystemClock.elapsedRealtime()
 			_discoveredHosts.value = listOf()
 			try
 			{
@@ -98,7 +158,7 @@ class DiscoveryManager
 				Log.e("DiscoveryManager", "Failed to start Discovery Service: $e")
 			}
 		}
-		else if((!active || paused) && discoveryService != null)
+		else if(!wanted && discoveryService != null)
 		{
 			val service = discoveryService ?: return
 			service.dispose()

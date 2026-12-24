@@ -76,8 +76,11 @@ class MainViewModel(val database: AppDatabase, val preferences: Preferences, val
 			database.manualHostDao().getAll(),
 			database.registeredHostDao().getAll(),
 			discoveryManager.discoveredHosts,
+			discoveryManager.discoveryActive,
 			psnDevices
-		) { manualHosts, registeredHosts, discoveredHosts, psnDevices ->
+		) { manualHosts, registeredHosts, foundHosts, discoveryActive, psnDevices ->
+			// With discovery off, a search for one console (DiscoveryManager.look) must not change the list
+			val discoveredHosts = if(discoveryActive) foundHosts else emptyList()
 			val idRegisteredHosts = registeredHosts.associateBy { it.id }
 			val nicknameRegisteredHosts = registeredHosts.associateBy { it.serverNickname }
 			val discoveredNames = discoveredHosts.mapNotNull { it.hostName }.toSet()
