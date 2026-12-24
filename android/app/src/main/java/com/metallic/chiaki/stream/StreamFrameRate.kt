@@ -12,6 +12,10 @@ import kotlin.math.roundToInt
 
 object StreamFrameRate
 {
+	/** The rate last asked for, for the log */
+	var requested: Float? = null
+		private set
+
 	/**
 	 * The fastest of the screen's refresh rates that shows every frame of the stream equally long:
 	 * 120 rather than 60 Hz for 60 fps, as a frame then waits less for the next refresh.
@@ -40,9 +44,9 @@ object StreamFrameRate
 				val rate = best(fps, display.supportedModes
 					.filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
 					.map { it.refreshRate })
+				requested = rate
 				try { holder.surface.setFrameRate(rate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE) }
 				catch(e: RuntimeException) { Log.w("StreamFrameRate", "Refresh rate not accepted", e) }
-				Log.i("StreamFrameRate", "$fps fps: asked for $rate Hz, screen at ${display.refreshRate} Hz")
 			}
 		})
 	}

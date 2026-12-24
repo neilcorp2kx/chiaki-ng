@@ -37,6 +37,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import android.Manifest
 import android.content.pm.PackageManager
 import android.widget.Toast
+import java.util.Locale
 import kotlinx.coroutines.launch
 import com.metallic.chiaki.common.ext.viewModelFactory
 import com.metallic.chiaki.databinding.ActivityStreamBinding
@@ -654,6 +655,12 @@ class StreamActivity : AppCompatActivity()
 		}
 	}
 
+	private val logRefreshRate = Runnable {
+		val rate = binding.root.display?.refreshRate ?: return@Runnable
+		viewModel.session.logInfo("Screen: %.1f Hz, asked for %s".format(Locale.ROOT, rate,
+			StreamFrameRate.requested?.let { "%.1f Hz".format(Locale.ROOT, it) } ?: "nothing"))
+	}
+
 	/** Which input devices count as a controller, and so whether the touch controls show */
 	private fun logInputSetup()
 	{
@@ -723,6 +730,7 @@ class StreamActivity : AppCompatActivity()
 
 	private fun stopStreaming()
 	{
+		uiVisibilityHandler.removeCallbacks(logRefreshRate)
 		lowLatencyWifi.release()
 		pictureKeeper?.stop()
 		uiVisibilityHandler.removeCallbacks(statsRunnable)
@@ -930,6 +938,9 @@ class StreamActivity : AppCompatActivity()
 		{
 			autoReconnect.onPlaying()
 			pictureKeeper?.start()
+			// Android needs a moment to change the rate
+			uiVisibilityHandler.removeCallbacks(logRefreshRate)
+			uiVisibilityHandler.postDelayed(logRefreshRate, 3000)
 			// After a reconnect the switch is still on, but the new session starts muted
 			if(overlay.microphoneSwitch.isChecked)
 				enableMicrophone()
@@ -937,6 +948,7 @@ class StreamActivity : AppCompatActivity()
 		else
 		{
 			pictureKeeper?.stop()
+			uiVisibilityHandler.removeCallbacks(logRefreshRate)
 			quality.clear()
 			if(menuOpen && overlay.sheet != null)
 				closeMenu()
