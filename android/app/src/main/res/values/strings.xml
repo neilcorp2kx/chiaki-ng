@@ -27,6 +27,8 @@
     <string name="preferences_psn_account_signed_out">Sign in once to play over PSN from anywhere, register consoles without a PIN and see your trophies</string>
     <string name="preferences_psn_account_signed_in">Signed in (Account ID %s). Tap to sign out</string>
     <string name="preferences_psn_account_partial">Signed in for playing over PSN. Sign in once more to add your trophies</string>
+    <string name="preferences_psn_account_no_remote_play">Signed in for trophies. Sign in again to play over PSN</string>
+    <string name="alert_message_psn_no_remote_play">PlayStation ended the sign-in for playing over PSN. Sign in again to bring it back, or sign out completely.</string>
     <string name="alert_message_psn_partial">Sign in once more to add your trophies. After that, one sign-in covers everything.</string>
     <string name="alert_message_psn_sign_out">Sign out of PSN? Playing over PSN and trophies stop working. Consoles stay registered for the local network.</string>
     <string name="action_psn_sign_out">Sign out</string>

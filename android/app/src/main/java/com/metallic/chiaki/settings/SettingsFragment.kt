@@ -184,19 +184,20 @@ class SettingsFragment: PreferenceFragmentCompat(), TitleFragment
 		val context = context ?: return
 		val account = PsnAccount.get(context)
 		preferenceScreen?.findPreference<Preference>("psn_account")?.summary =
-			if(PsnSignIn.isPartial(context))
-				getString(R.string.preferences_psn_account_partial)
-			else if(account.isSignedIn)
-				getString(R.string.preferences_psn_account_signed_in, account.accountIdBase64)
-			else
-				getString(R.string.preferences_psn_account_signed_out)
+			when(PsnSignIn.state(context))
+			{
+				PsnSignIn.State.OUT -> getString(R.string.preferences_psn_account_signed_out)
+				PsnSignIn.State.NO_TROPHIES -> getString(R.string.preferences_psn_account_partial)
+				PsnSignIn.State.NO_REMOTE_PLAY -> getString(R.string.preferences_psn_account_no_remote_play)
+				PsnSignIn.State.COMPLETE -> getString(R.string.preferences_psn_account_signed_in, account.accountIdBase64)
+			}
 	}
 
 	private fun psnAccountClicked()
 	{
 		val context = context ?: return
-		val account = PsnAccount.get(context)
-		if(!account.isSignedIn)
+		val state = PsnSignIn.state(context)
+		if(state == PsnSignIn.State.OUT)
 		{
 			startActivity(Intent(context, PsnLoginActivity::class.java))
 			return
@@ -207,8 +208,8 @@ class SettingsFragment: PreferenceFragmentCompat(), TitleFragment
 			updatePsnConsoles()
 		}
 		val dialog = MaterialAlertDialogBuilder(context).setNegativeButton(android.R.string.cancel) { _, _ -> }
-		if(PsnSignIn.isPartial(context))
-			dialog.setMessage(R.string.alert_message_psn_partial)
+		if(state != PsnSignIn.State.COMPLETE)
+			dialog.setMessage(if(state == PsnSignIn.State.NO_TROPHIES) R.string.alert_message_psn_partial else R.string.alert_message_psn_no_remote_play)
 				.setPositiveButton(R.string.action_psn_sign_in) { _, _ -> startActivity(Intent(context, PsnLoginActivity::class.java)) }
 				.setNeutralButton(R.string.action_psn_sign_out, signOut)
 		else

@@ -342,7 +342,7 @@ class StreamActivity : AppCompatActivity()
 				val panel = TrophyPanel(this, parent)
 				parent.addView(panel.root, index + 1)
 				panel.onClose = { closeMenu() }
-				trophies = StreamTrophies(panel, CloudAccount.get(this), lifecycleScope, isPartial = { PsnSignIn.isPartial(this) }) {
+				trophies = StreamTrophies(panel, CloudAccount.get(this), lifecycleScope, isPartial = { PsnSignIn.state(this) == PsnSignIn.State.NO_TROPHIES }) {
 					trophiesSignIn.launch(Intent(this, PsnLoginActivity::class.java))
 				}
 				sheet.onTrophies = { showTrophies() }

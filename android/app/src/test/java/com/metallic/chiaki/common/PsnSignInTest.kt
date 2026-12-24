@@ -16,6 +16,22 @@ class PsnSignInTest
 	}
 
 	@Test
+	fun aKeyThatIsThereCanAlwaysBeRemoved()
+	{
+		assertEquals(PsnSignIn.State.OUT, PsnSignIn.stateOf(remotePlay = false, more = false, moreAvailable = true))
+		assertEquals(PsnSignIn.State.NO_REMOTE_PLAY, PsnSignIn.stateOf(remotePlay = false, more = true, moreAvailable = true))
+		assertEquals(PsnSignIn.State.NO_REMOTE_PLAY, PsnSignIn.stateOf(remotePlay = false, more = true, moreAvailable = false))
+	}
+
+	@Test
+	fun asksForASecondSignInOnlyWhereItHelps()
+	{
+		assertEquals(PsnSignIn.State.NO_TROPHIES, PsnSignIn.stateOf(remotePlay = true, more = false, moreAvailable = true))
+		assertEquals(PsnSignIn.State.COMPLETE, PsnSignIn.stateOf(remotePlay = true, more = false, moreAvailable = false))
+		assertEquals(PsnSignIn.State.COMPLETE, PsnSignIn.stateOf(remotePlay = true, more = true, moreAvailable = true))
+	}
+
+	@Test
 	fun missesNothingElseForIt()
 	{
 		assertNull(PsnSignIn.npssoOf(null))

@@ -6,6 +6,7 @@ import android.content.Context
 import android.util.Log
 import com.metallic.chiaki.cloud.CloudAccount
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
 /**
@@ -17,26 +18,35 @@ object PsnSignIn
 {
 	private const val TAG = "PsnSignIn"
 
-	/** code: from the redirect of the sign-in page. cookies: what the page left for NPSSO_URL. Returns the base64 Account ID. */
-	suspend fun signIn(context: Context, code: String, cookies: String?): String
+	enum class State
 	{
+		OUT,
+		/** Only one of the keys is there: PSN refused the other one, or the app did not keep both yet. Signing in again brings it back. */
+		NO_TROPHIES,
+		NO_REMOTE_PLAY,
+		COMPLETE
+	}
+
+	/**
+	 * code: from the redirect of the sign-in page. cookies: what the page left for NPSSO_URL. Returns the base64
+	 * Account ID. Closing the page does not stop it halfway, with the keys of two accounts.
+	 */
+	suspend fun signIn(context: Context, code: String, cookies: String?): String = withContext(NonCancellable + Dispatchers.IO) {
 		val accountId = PsnAccount.get(context).signIn(code)
-		withContext<Unit>(Dispatchers.IO) {
-			val more = CloudAccount.get(context)
-			// Never keep the key of whoever was signed in before
-			more.signOut()
-			val npsso = npssoOf(cookies)
-			if(npsso == null)
-				Log.w(TAG, "The sign-in page left no NPSSO")
-			// Remote Play works without it, and the app offers to sign in again where it is missed
-			try
-			{
-				if(npsso != null && CloudAccount.isAvailable)
-					more.signIn(npsso)
-			}
-			catch(e: Exception) { Log.e(TAG, "Could not store the NPSSO", e) }
+		val more = CloudAccount.get(context)
+		// Never keep the key of whoever was signed in before
+		more.signOut()
+		val npsso = npssoOf(cookies)
+		if(npsso == null)
+			Log.w(TAG, "The sign-in page left no NPSSO")
+		// Remote Play works without it, and the app offers to sign in again where it is missed
+		try
+		{
+			if(npsso != null && CloudAccount.isAvailable)
+				more.signIn(npsso)
 		}
-		return accountId
+		catch(e: Exception) { Log.e(TAG, "Could not store the NPSSO", e) }
+		accountId
 	}
 
 	fun signOut(context: Context)
@@ -45,8 +55,16 @@ object PsnSignIn
 		CloudAccount.get(context).signOut()
 	}
 
-	/** Signed in before the app kept both keys, or PSN refused one since: signing in again brings it back */
-	fun isPartial(context: Context) = PsnAccount.get(context).isSignedIn && CloudAccount.isAvailable && !CloudAccount.get(context).isSignedIn
+	fun state(context: Context) = stateOf(PsnAccount.get(context).isSignedIn, CloudAccount.get(context).isSignedIn, CloudAccount.isAvailable)
+
+	/** A key that is there always counts, so that it can be removed */
+	internal fun stateOf(remotePlay: Boolean, more: Boolean, moreAvailable: Boolean) = when
+	{
+		remotePlay && (more || !moreAvailable) -> State.COMPLETE
+		remotePlay -> State.NO_TROPHIES
+		more -> State.NO_REMOTE_PLAY
+		else -> State.OUT
+	}
 
 	internal fun npssoOf(cookies: String?): String? = cookies?.split(';')?.map { it.trim() }
 		?.firstOrNull { it.startsWith("npsso=") }?.removePrefix("npsso=")?.ifEmpty { null }
