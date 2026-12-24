@@ -60,6 +60,12 @@ class StreamInput(val context: Context, val preferences: Preferences)
 	private var motionFromController = false
 	private var controllerSensorManager: SensorManager? = null
 
+	/**
+	 * Every state sent is a packet. The sensors report one after the other, each about as often, so
+	 * only this one sends the state, with the latest values of the others.
+	 */
+	private var pacingSensor = Sensor.TYPE_GYROSCOPE
+
 	private val controllerSensorListener = object: SensorEventListener {
 		override fun onSensorChanged(event: SensorEvent)
 		{
@@ -78,7 +84,8 @@ class StreamInput(val context: Context, val preferences: Preferences)
 				}
 				else -> return
 			}
-			controllerStateUpdated()
+			if(event.sensor.type == pacingSensor)
+				controllerStateUpdated()
 		}
 
 		override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) {}
@@ -100,6 +107,7 @@ class StreamInput(val context: Context, val preferences: Preferences)
 			sensorManager.registerListener(controllerSensorListener, it, samplingPeriodUs)
 		}
 		controllerSensorManager = sensorManager
+		pacingSensor = Sensor.TYPE_GYROSCOPE
 		return true
 	}
 
@@ -128,7 +136,8 @@ class StreamInput(val context: Context, val preferences: Preferences)
 				}
 				else -> return
 			}
-			controllerStateUpdated()
+			if(event.sensor.type == pacingSensor)
+				controllerStateUpdated()
 		}
 
 		override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) {}
@@ -143,11 +152,10 @@ class StreamInput(val context: Context, val preferences: Preferences)
 			if(motionFromController)
 				return
 			val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
-			listOfNotNull(
-				sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER),
-				sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE),
-				sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
-			).forEach {
+			val sensors = listOf(Sensor.TYPE_GYROSCOPE, Sensor.TYPE_ACCELEROMETER, Sensor.TYPE_ROTATION_VECTOR)
+				.mapNotNull { sensorManager.getDefaultSensor(it) }
+			pacingSensor = sensors.firstOrNull()?.type ?: return
+			sensors.forEach {
 				sensorManager.registerListener(sensorEventListener, it, samplingPeriodUs)
 			}
 		}
@@ -184,10 +192,12 @@ class StreamInput(val context: Context, val preferences: Preferences)
 		{
 			KeyEvent.KEYCODE_BUTTON_L2 -> {
 				keyControllerState.l2State = if(event.action == KeyEvent.ACTION_DOWN) UByte.MAX_VALUE else 0U
+				controllerStateUpdated()
 				return true
 			}
 			KeyEvent.KEYCODE_BUTTON_R2 -> {
 				keyControllerState.r2State = if(event.action == KeyEvent.ACTION_DOWN) UByte.MAX_VALUE else 0U
+				controllerStateUpdated()
 				return true
 			}
 		}
