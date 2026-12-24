@@ -9,6 +9,9 @@ import com.metallic.chiaki.common.KeystoreCipher
 import com.metallic.chiaki.common.LogManager
 import com.metallic.chiaki.common.PsnAccount
 import com.metallic.chiaki.lib.CloudLibrary
+import com.metallic.chiaki.trophies.GameTrophies
+import com.metallic.chiaki.trophies.RecentGame
+import com.metallic.chiaki.trophies.TrophiesBusyException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -20,8 +23,8 @@ import java.io.IOException
 class CloudSignInExpiredException: IOException("The cloud sign-in has expired")
 
 /**
- * The account that streams games from PlayStation's cloud. Separate from PsnAccount, whose token only
- * reaches the account's own consoles. This one keeps the NPSSO, which gives access to the whole PSN
+ * The account whose trophies and played games the app shows, and that streams games from PlayStation's
+ * cloud. Separate from PsnAccount, whose token only reaches the account's own consoles. This one keeps the NPSSO, which gives access to the whole PSN
  * account: it is stored encrypted with a Keystore key in noBackupFilesDir, and never logged.
  */
 class CloudAccount private constructor(private val context: Context)
@@ -36,7 +39,9 @@ class CloudAccount private constructor(private val context: Context)
 		@Synchronized
 		fun get(context: Context) = instance ?: CloudAccount(context.applicationContext).also { instance = it }
 
-		/** Whether this device can stream from the cloud at all */
+		private const val RECENT_GAMES = 20
+
+		/** Whether this device can use the account at all */
 		val isAvailable get() = CloudLibrary.isAvailable
 
 		/**
@@ -145,6 +150,38 @@ class CloudAccount private constructor(private val context: Context)
 				?: throw IOException("Could not read your games from PlayStation")
 			ifCurrent(began) { gamesFile.writeText(lines) }
 			CloudGame.parse(lines)
+		}
+	}
+
+	/** The games the account played last on any console, the newest first */
+	suspend fun recentGames(refresh: Boolean): List<RecentGame> =
+		RecentGame.parse(ask { log -> CloudLibrary.recentGames(refresh, RECENT_GAMES, log) } ?: emptyList())
+
+	/** The trophies of a game, or null if it has none */
+	suspend fun trophies(titleId: String): GameTrophies? =
+		ask { log -> CloudLibrary.trophies(titleId, log) }?.let { GameTrophies.parse(it) ?: throw IOException("PSN's trophies could not be read") }
+
+	/** The lines after "ok", or null for "none" */
+	private suspend fun ask(call: (String) -> String): List<String>? = withContext(Dispatchers.IO) {
+		mutex.withLock {
+			val began = synchronized(lock) { epoch }
+			openLocked()
+			val lines = logged({ it.startsWith("ok") || it == "none" }, call).lines().filter { it.isNotEmpty() }
+			when(lines.firstOrNull())
+			{
+				"ok" -> lines.drop(1)
+				"none" -> null
+				"busy" -> throw TrophiesBusyException()
+				"expired" ->
+				{
+					ifCurrent(began) {
+						CloudLibrary.close()
+						file.delete()
+					}
+					throw CloudSignInExpiredException()
+				}
+				else -> throw IOException("PSN did not answer")
+			}
 		}
 	}
 

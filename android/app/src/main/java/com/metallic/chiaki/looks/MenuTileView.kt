@@ -31,6 +31,25 @@ class MenuTileView @JvmOverloads constructor(context: Context, attrs: AttributeS
 	private val rect = RectF()
 	private var icon: Drawable? = null
 
+	/** Opens something instead of switching it on or off */
+	var isDoor = false
+
+	override fun toggle()
+	{
+		if(!isDoor)
+			super.toggle()
+	}
+
+	override fun getAccessibilityClassName(): CharSequence =
+		if(isDoor) android.widget.Button::class.java.name else super.getAccessibilityClassName()
+
+	override fun onInitializeAccessibilityNodeInfo(info: android.view.accessibility.AccessibilityNodeInfo)
+	{
+		super.onInitializeAccessibilityNodeInfo(info)
+		if(isDoor)
+			info.isCheckable = false
+	}
+
 	/** Lower, with the icon beside the text instead of above it */
 	var compact = false
 		set(value)

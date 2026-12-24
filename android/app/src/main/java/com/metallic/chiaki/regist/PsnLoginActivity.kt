@@ -23,6 +23,8 @@ import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.ProgressBar
 import android.view.Gravity
 import androidx.appcompat.app.AppCompatActivity
@@ -31,6 +33,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.metallic.chiaki.R
 import com.metallic.chiaki.cloud.CloudAccount
 import com.metallic.chiaki.common.PsnAccount
+import com.metallic.chiaki.common.PsnSignIn
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -38,15 +41,13 @@ import kotlinx.coroutines.withContext
 /**
  * Signs in to PSN in a WebView and returns the PSN Account ID (8 bytes, base64),
  * so it does not have to be looked up by hand. Same flow as the desktop GUI
- * (gui/src/psnaccountid.cpp). The tokens are kept in PsnAccount for Remote Play over PSN.
+ * (gui/src/psnaccountid.cpp). PsnSignIn keeps what the app needs later, for Remote Play over PSN and trophies.
  */
 class PsnLoginActivity: AppCompatActivity()
 {
 	companion object
 	{
 		const val EXTRA_ACCOUNT_ID = "psn_account_id"
-		/** Sign in for streaming from the cloud (CloudAccount) instead of to the account's consoles */
-		const val EXTRA_CLOUD = "cloud"
 
 		// Where the sign-in page keeps the NPSSO, the token all other PSN sign-ins come from
 		private const val NPSSO_URL = "https://ca.account.sony.com/api/v1/ssocookie"
@@ -116,8 +117,17 @@ class PsnLoginActivity: AppCompatActivity()
 		val root = FrameLayout(this)
 		root.addView(webView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 		root.addView(progressBar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
-		setContentView(root)
-		root.padForSystemBars()
+		val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+		if(CloudAccount.isAvailable)
+			page.addView(TextView(this).apply {
+				setText(R.string.psn_login_note)
+				textSize = 14f
+				val side = (16 * resources.displayMetrics.density).toInt()
+				setPadding(side, side / 2, side, side / 2)
+			})
+		page.addView(root, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+		setContentView(page)
+		page.padForSystemBars()
 
 		webView.loadUrl(PsnAccount.loginUrl())
 	}
@@ -148,16 +158,12 @@ class PsnLoginActivity: AppCompatActivity()
 			return true
 		}
 
-		if(intent.getBooleanExtra(EXTRA_CLOUD, false))
-		{
-			signInToCloud()
-			return true
-		}
-
+		val cookies = CookieManager.getInstance().getCookie(NPSSO_URL)
+		clearWebSession()
 		lifecycleScope.launch {
 			try
 			{
-				val accountId = PsnAccount.get(this@PsnLoginActivity).signIn(code)
+				val accountId = PsnSignIn.signIn(this@PsnLoginActivity, code, cookies)
 				setResult(RESULT_OK, Intent().putExtra(EXTRA_ACCOUNT_ID, accountId))
 				finish()
 			}
@@ -168,32 +174,6 @@ class PsnLoginActivity: AppCompatActivity()
 			}
 		}
 		return true
-	}
-
-	/** Keeps the NPSSO for streaming from the cloud. It stays in this process: the result only says that it worked. */
-	private fun signInToCloud()
-	{
-		val npsso = CookieManager.getInstance().getCookie(NPSSO_URL)
-			?.split(';')?.map { it.trim() }?.firstOrNull { it.startsWith("npsso=") }?.removePrefix("npsso=")
-		clearWebSession()
-		if(npsso.isNullOrEmpty())
-		{
-			showError(getString(R.string.cloud_error_no_token))
-			return
-		}
-		lifecycleScope.launch {
-			try
-			{
-				withContext(Dispatchers.IO) { CloudAccount.get(this@PsnLoginActivity).signIn(npsso) }
-				setResult(RESULT_OK)
-				finish()
-			}
-			catch(e: Exception)
-			{
-				Log.e(TAG, "Could not store the cloud sign-in", e)
-				showError(getString(R.string.cloud_error_store))
-			}
-		}
 	}
 
 	private fun showError(message: String)

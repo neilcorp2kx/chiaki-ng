@@ -27,6 +27,7 @@ import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.metallic.chiaki.R
+import com.metallic.chiaki.common.PsnSignIn
 import com.metallic.chiaki.common.Preferences
 import com.metallic.chiaki.common.ext.padForSystemBars
 import com.metallic.chiaki.common.ext.viewModelFactory
@@ -229,7 +230,7 @@ class CloudGamesActivity: AppCompatActivity()
 	}
 
 	private fun openSignIn() =
-		signIn.launch(Intent(this, PsnLoginActivity::class.java).putExtra(PsnLoginActivity.EXTRA_CLOUD, true))
+		signIn.launch(Intent(this, PsnLoginActivity::class.java))
 
 	private fun showMenu()
 	{
@@ -241,8 +242,11 @@ class CloudGamesActivity: AppCompatActivity()
 				viewModel.load(refresh = true)
 			else
 				MaterialAlertDialogBuilder(this)
-					.setMessage(R.string.cloud_sign_out_message)
-					.setPositiveButton(R.string.action_psn_sign_out) { _, _ -> viewModel.signOut() }
+					.setMessage(R.string.alert_message_psn_sign_out)
+					.setPositiveButton(R.string.action_psn_sign_out) { _, _ ->
+						PsnSignIn.signOut(this)
+						viewModel.signOut()
+					}
 					.setNegativeButton(android.R.string.cancel) { _, _ -> }
 					.show()
 			true

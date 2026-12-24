@@ -2,6 +2,7 @@
 #pragma once
 #include <jni.h>
 
+#include <algorithm>
 #include <string>
 #include <string_view>
 
@@ -13,6 +14,13 @@ inline std::string string_from(JNIEnv *env, jstring text)
 	if(chars)
 		env->ReleaseStringUTFChars(text, chars);
 	return result;
+}
+
+/// One field of a line whose fields are separated by tabs; names come from PSN
+inline std::string field(std::string text)
+{
+	std::ranges::replace_if(text, [](char c) { return static_cast<unsigned char>(c) < 0x20; }, ' ');
+	return text;
 }
 
 /// UTF-8 as bytes: NewStringUTF() aborts on text that is not modified UTF-8

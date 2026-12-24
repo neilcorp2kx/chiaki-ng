@@ -146,6 +146,22 @@
                         android:layout_marginStart="8dp"
                         android:layout_weight="1" />
                 </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/thirdRow"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:baselineAligned="false"
+                    android:orientation="horizontal"
+                    android:visibility="gone">
+
+                    <com.metallic.chiaki.looks.MenuTileView
+                        android:id="@+id/trophiesTile"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:text="@string/trophies_title" />
+                </LinearLayout>
             </LinearLayout>
 
             <LinearLayout

@@ -206,6 +206,8 @@ internal class CoreNative
 		@JvmStatic external fun cloudClose()
 		@JvmStatic external fun cloudGames(refresh: Boolean, logFile: String): ByteArray?
 		@JvmStatic external fun cloudGamesProgress(): IntArray
+		@JvmStatic external fun recentGames(refresh: Boolean, most: Int, logFile: String): ByteArray
+		@JvmStatic external fun trophies(titleId: String, logFile: String): ByteArray
 	}
 }
 
@@ -246,6 +248,11 @@ object CloudLibrary
 
 	/** Blocks for the network, see CloudGame.parse for the lines. Null on failure. */
 	fun games(refresh: Boolean, logFile: String) = CoreNative.cloudGames(refresh, logFile)?.toString(Charsets.UTF_8)
+
+	/** Blocks for the network. The first line says how it went, see trophies.cpp. */
+	fun recentGames(refresh: Boolean, most: Int, logFile: String) = CoreNative.recentGames(refresh, most, logFile).toString(Charsets.UTF_8)
+	/** Blocks for the network. The first line says how it went, see trophies.cpp. */
+	fun trophies(titleId: String, logFile: String) = CoreNative.trophies(titleId, logFile).toString(Charsets.UTF_8)
 
 	val progress get() = CoreNative.cloudGamesProgress().let { Progress(it[0], it[1], it[2].takeIf { n -> n >= 0 }) }
 }

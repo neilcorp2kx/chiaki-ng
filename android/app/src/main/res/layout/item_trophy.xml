@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A trophy, or with only the name a game to choose -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginBottom="6dp"
+    android:background="@drawable/ch_trophy_row"
+    android:baselineAligned="false"
+    android:focusable="true"
+    android:gravity="center_vertical"
+    android:minHeight="56dp"
+    android:orientation="horizontal"
+    android:paddingStart="12dp"
+    android:paddingTop="8dp"
+    android:paddingEnd="14dp"
+    android:paddingBottom="8dp">
+
+    <ImageView
+        android:id="@+id/gradeImageView"
+        android:layout_width="28dp"
+        android:layout_height="28dp"
+        android:layout_marginEnd="12dp"
+        android:importantForAccessibility="no"
+        android:src="@drawable/ic_trophy" />
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/nameTextView"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="@font/mukta_semibold"
+            android:includeFontPadding="false"
+            android:lineSpacingMultiplier="0.85"
+            android:textColor="@color/ch_lumen"
+            android:textSize="16sp"
+            tools:text="Keeper of the shore" />
+
+        <TextView
+            android:id="@+id/detailTextView"
+            style="@style/ConsoleHome.Body"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:includeFontPadding="false"
+            android:lineSpacingMultiplier="0.85"
+            android:textColor="@color/ch_detail"
+            android:textSize="14.5sp"
+            tools:text="Light every lamp by the lake" />
+
+        <ProgressBar
+            android:id="@+id/progressBar"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="4dp"
+            android:layout_marginTop="6dp"
+            android:layout_marginBottom="2dp"
+            android:importantForAccessibility="no"
+            android:max="1000"
+            android:progressDrawable="@drawable/ch_progress" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/sideTextView"
+        style="@style/ConsoleHome.Body"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="12dp"
+        android:fontFeatureSettings="tnum"
+        android:gravity="end"
+        android:includeFontPadding="false"
+        android:maxWidth="110sp"
+        android:textColor="@color/ch_detail"
+        android:textSize="14.5sp"
+        tools:text="18 of 20" />
+</LinearLayout>

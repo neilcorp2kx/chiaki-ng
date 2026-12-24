@@ -5,6 +5,7 @@ package com.metallic.chiaki.stream
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.app.AlertDialog
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.opengl.GLSurfaceView
@@ -29,8 +30,10 @@ import androidx.fragment.app.Fragment
 import androidx.lifecycle.*
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.metallic.chiaki.R
+import com.metallic.chiaki.cloud.CloudAccount
 import com.metallic.chiaki.common.Preferences
 import com.metallic.chiaki.common.PsnAccount
+import com.metallic.chiaki.common.PsnSignIn
 import android.util.Log
 import androidx.activity.addCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -54,6 +57,8 @@ import com.metallic.chiaki.touchcontrols.TouchControlsFragment
 import com.metallic.chiaki.touchcontrols.TouchpadOnlyFragment
 import com.metallic.chiaki.touchcontrols.ControlsEditorView
 import com.metallic.chiaki.touchcontrols.ControlsLayout
+import com.metallic.chiaki.regist.PsnLoginActivity
+import com.metallic.chiaki.trophies.StreamTrophies
 import android.widget.CompoundButton
 import com.google.android.material.button.MaterialButtonToggleGroup
 import com.metallic.chiaki.databinding.StreamOverlayCardsBinding
@@ -61,6 +66,7 @@ import com.metallic.chiaki.looks.AppStyle
 import com.metallic.chiaki.looks.ConnectProgress
 import com.metallic.chiaki.looks.LastPictures
 import com.metallic.chiaki.looks.StreamMenuSheet
+import com.metallic.chiaki.looks.TrophyPanel
 import com.metallic.chiaki.looks.animationsEnabled
 import com.metallic.chiaki.looks.ConnectScreen
 import com.metallic.chiaki.looks.StreamLook
@@ -331,6 +337,16 @@ class StreamActivity : AppCompatActivity()
 					movePictureAbove(menuTop)
 			}
 			sheet.binding.leaveButton.setOnClickListener { leaveStream() }
+			if(CloudAccount.isAvailable)
+			{
+				val panel = TrophyPanel(this, parent)
+				parent.addView(panel.root, index + 1)
+				panel.onClose = { closeMenu() }
+				trophies = StreamTrophies(panel, CloudAccount.get(this), lifecycleScope, isPartial = { PsnSignIn.isPartial(this) }) {
+					trophiesSignIn.launch(Intent(this, PsnLoginActivity::class.java))
+				}
+				sheet.onTrophies = { showTrophies() }
+			}
 			return OverlayViews(sheet.root, sheet.binding.touchButtonsTile, sheet.binding.touchpadTile,
 				sheet.binding.microphoneTile, null, sheet.binding.arrangeButton, sheet)
 		}
@@ -340,6 +356,23 @@ class StreamActivity : AppCompatActivity()
 		cards.leaveButton.setOnClickListener { leaveStream() }
 		return OverlayViews(cards.root, cards.onScreenControlsSwitch, cards.touchpadOnlySwitch,
 			cards.microphoneSwitch, cards.displayModeToggle, cards.arrangeButton)
+	}
+
+	/** Console home, if this device can read them */
+	private var trophies: StreamTrophies? = null
+	/** Back from signing in for them: open them again once the stream runs */
+	private var trophiesWanted = false
+	private val trophiesSignIn = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+		trophiesWanted = it.resultCode == RESULT_OK
+	}
+
+	/** In place of the menu, and closed like it */
+	private fun showTrophies()
+	{
+		if(!menuOpen)
+			openMenu()
+		overlay.sheet?.hide()
+		trophies?.open()
 	}
 
 	/** Top edge of the open menu sheet, null while it is closed */
@@ -773,7 +806,7 @@ class StreamActivity : AppCompatActivity()
 	{
 		overlay.sheet?.let {
 			// Only from the menu button: a swipe for the system bars must not bring up the sheet
-			if(menuOpen)
+			if(menuOpen && trophies?.isOpen != true)
 			{
 				it.show()
 				it.showQuality(quality)
@@ -805,7 +838,8 @@ class StreamActivity : AppCompatActivity()
 	private fun hideOverlay()
 	{
 		overlay.sheet?.let {
-			if(it.hide())
+			val hadTrophies = trophies?.close() ?: false
+			if(it.hide() || hadTrophies)
 				binding.filterStatsTextView.isVisible = Preferences(this).videoFilterStats
 			return
 		}
@@ -944,6 +978,11 @@ class StreamActivity : AppCompatActivity()
 			// After a reconnect the switch is still on, but the new session starts muted
 			if(overlay.microphoneSwitch.isChecked)
 				enableMicrophone()
+			if(trophiesWanted)
+			{
+				trophiesWanted = false
+				showTrophies()
+			}
 		}
 		else
 		{

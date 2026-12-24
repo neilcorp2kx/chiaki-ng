@@ -37,6 +37,13 @@ class StreamMenuSheet(context: Context, parent: ViewGroup)
 	/** Tapped beside the sheet */
 	var onClose: () -> Unit = {}
 	var onTransformMode: (TransformMode) -> Unit = {}
+	/** Null without trophies */
+	var onTrophies: (() -> Unit)? = null
+		set(value)
+		{
+			field = value
+			binding.thirdRow.isVisible = value != null
+		}
 	/** Called when the top edge of the open sheet moves, with its place in the parent, or null when closed */
 	var onTopChanged: (Int?) -> Unit = {}
 
@@ -46,6 +53,7 @@ class StreamMenuSheet(context: Context, parent: ViewGroup)
 	private var wide: Boolean? = null
 	private var low: Boolean? = null
 	private var evenActions: Boolean? = null
+	private var graphFits: Boolean? = null
 	private var edges = Insets.NONE
 	private var delays: List<Float> = emptyList()
 
@@ -55,6 +63,9 @@ class StreamMenuSheet(context: Context, parent: ViewGroup)
 		binding.touchpadTile.setIcon(R.drawable.ic_menu_touchpad)
 		binding.microphoneTile.setIcon(R.drawable.ic_menu_microphone)
 		binding.pictureTile.setIcon(R.drawable.ic_menu_fill)
+		binding.trophiesTile.setIcon(R.drawable.ic_trophy)
+		binding.trophiesTile.isDoor = true
+		binding.trophiesTile.setOnClickListener { onTrophies?.invoke() }
 		root.isGone = true
 		root.setOnClickListener { onClose() }
 		binding.pictureTile.setOnClickListener {
@@ -72,8 +83,9 @@ class StreamMenuSheet(context: Context, parent: ViewGroup)
 			val wide = v.width >= dp(640)
 			val low = v.height < dp(480)
 			val evenActions = actionsFitEvenly()
-			if(wide != this.wide || low != this.low || evenActions != this.evenActions)
-				v.post { arrange(wide, low, evenActions) }
+			val graphFits = graphFitsBesideNumbers()
+			if(wide != this.wide || low != this.low || evenActions != this.evenActions || graphFits != this.graphFits)
+				v.post { arrange(wide, low, evenActions, graphFits) }
 		}
 		binding.sheetScrollView.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> if(open) onTopChanged(v.top) }
 		ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
@@ -82,7 +94,7 @@ class StreamMenuSheet(context: Context, parent: ViewGroup)
 			padSheet()
 			insets
 		}
-		arrange(wide = false, low = false, evenActions = true)
+		arrange(wide = false, low = false, evenActions = true, graphFits = true)
 	}
 
 	private fun dp(value: Int) = (value * density).toInt()
@@ -110,32 +122,46 @@ class StreamMenuSheet(context: Context, parent: ViewGroup)
 		return listOf(binding.arrangeButton, binding.leaveButton).all { it.paint.measureText(it.text.toString()) + 2 * dp(12) < half }
 	}
 
+	/** On low screens the numbers stay on one line: with large text that takes the room of the graph */
+	private fun graphFitsBesideNumbers(): Boolean
+	{
+		val sheet = binding.sheetLayout
+		val actions = listOf(binding.arrangeButton, binding.leaveButton).sumOf { it.paint.measureText(it.text.toString()).toInt() + 2 * dp(16) } + dp(8 + 20)
+		val room = sheet.width - sheet.paddingLeft - sheet.paddingRight - actions - dp(16)
+		val numbers = context.getString(R.string.stream_quality_numbers, 60, 100, context.getString(R.string.stream_quality_nothing_lost))
+		return binding.numbersTextView.paint.measureText(numbers) < room * 1.4f / 2.4f
+	}
+
 	/** wide: status and actions in one row above four tiles. low: the graph beside the numbers and lower tiles, to cover less of the picture. evenActions: both buttons equally wide on narrow screens. */
-	private fun arrange(wide: Boolean, low: Boolean, evenActions: Boolean)
+	private fun arrange(wide: Boolean, low: Boolean, evenActions: Boolean, graphFits: Boolean)
 	{
 		this.wide = wide
 		this.low = low
 		this.evenActions = evenActions
+		this.graphFits = graphFits
 		val match = LinearLayout.LayoutParams.MATCH_PARENT
 		val wrap = LinearLayout.LayoutParams.WRAP_CONTENT
 		val beside = wide && low
 		padSheet()
 		listOf(binding.touchButtonsTile, binding.touchpadTile, binding.microphoneTile, binding.pictureTile).forEach { it.compact = beside }
+		// Alone in its row on narrow screens
+		binding.trophiesTile.compact = beside || !wide
 		binding.statusLayout.orientation = if(beside) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
 		binding.numbersLayout.layoutParams = LinearLayout.LayoutParams(if(beside) 0 else match, wrap, if(beside) 1.4f else 0f)
 		binding.numbersTextView.setLineSpacing(0f, if(beside) 0.85f else 1f)
 		binding.delayLayout.layoutParams = LinearLayout.LayoutParams(if(beside) 0 else match, wrap, if(beside) 1f else 0f).apply {
 			if(beside) marginStart = dp(16)
 		}
+		binding.delayLayout.isVisible = !beside || graphFits
 
 		binding.tilesLayout.orientation = if(wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
 		binding.tilesLayout.layoutParams = LinearLayout.LayoutParams(match, wrap).apply {
 			topMargin = dp(if(beside) 8 else 16)
 			if(!wide) bottomMargin = dp(14)
 		}
-		val rows = listOf(binding.firstRow, binding.secondRow)
+		val rows = listOf(binding.firstRow, binding.secondRow, binding.thirdRow)
 		rows.forEachIndexed { i, row ->
-			row.layoutParams = LinearLayout.LayoutParams(if(wide) 0 else match, if(wide) match else wrap, if(wide) 1f else 0f).apply {
+			row.layoutParams = LinearLayout.LayoutParams(if(wide) 0 else match, if(wide) match else wrap, if(!wide) 0f else row.childCount.toFloat()).apply {
 				if(i > 0 && wide) marginStart = dp(8) else if(i > 0) topMargin = dp(8)
 			}
 		}

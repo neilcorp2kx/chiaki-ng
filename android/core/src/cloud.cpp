@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
-// The app's cloud account: sign-in and the games it can stream. The streams are in session.cpp.
+// The app's cloud account: sign-in and the games it can stream. The streams are in session.cpp, its trophies in trophies.cpp.
 #include "account.hpp"
 #include "jni_text.hpp"
 #include "log.hpp"
@@ -16,13 +16,6 @@
 namespace catalog = libchiaking::catalog;
 namespace users = libchiaking::users;
 
-/// One field of a line; names come from the store
-static std::string field(std::string text)
-{
-	std::ranges::replace_if(text, [](char c) { return static_cast<unsigned char>(c) < 0x20; }, ' ');
-	return text;
-}
-
 extern "C" {
 
 #define JNI_FCN(name) Java_com_metallic_chiaki_lib_CoreNative_##name
@@ -33,7 +26,7 @@ JNIEXPORT jbyteArray JNICALL JNI_FCN(cloudOpen)(JNIEnv *env, jclass, jstring nps
 	jstring correlation_id, jstring ca_file, jstring storage_dir, jstring log_file)
 {
 	using SignIn = CloudAccount::SignIn;
-	const int log = log_open(string_from(env, log_file).c_str(), false);
+	const SideLog log(string_from(env, log_file).c_str());
 	log_line('I', "cloud: opening the account, chiaki-ng-core engine");
 	auto account = std::make_shared<CloudAccount>(read_file(string_from(env, ca_file)), string_from(env, storage_dir));
 	std::string secret = string_from(env, npsso_text);
@@ -50,7 +43,6 @@ JNIEXPORT jbyteArray JNICALL JNI_FCN(cloudOpen)(JNIEnv *env, jclass, jstring nps
 		log_line('I', "cloud: signed in");
 		CloudAccount::set_current(std::move(account));
 	}
-	log_close(log);
 	return bytes_of(env, result == SignIn::ok ? device->view()
 		: result == SignIn::refused ? std::string_view{"refused"} : std::string_view{"failed"});
 }
@@ -67,7 +59,7 @@ JNIEXPORT jbyteArray JNICALL JNI_FCN(cloudGames)(JNIEnv *env, jclass, jboolean r
 	const auto account = CloudAccount::current();
 	if(!account)
 		return nullptr;
-	const int log = log_open(string_from(env, log_file).c_str(), false);
+	const SideLog log(string_from(env, log_file).c_str());
 	auto &all = account->library().catalog();
 	if(refresh)
 		(void)all.clear_cache(catalog::CacheId::libraries);
@@ -78,7 +70,6 @@ JNIEXPORT jbyteArray JNICALL JNI_FCN(cloudGames)(JNIEnv *env, jclass, jboolean r
 		const auto &cause = games.error().cause();
 		log_line('E', "cloud: no games (reason %d, cause %d, HTTP %d)", static_cast<int>(games.error().reason()),
 			cause ? static_cast<int>(cause->reason) : -1, games.error().http_status());
-		log_close(log);
 		return nullptr;
 	}
 	std::string lines;
@@ -96,7 +87,6 @@ JNIEXPORT jbyteArray JNICALL JNI_FCN(cloudGames)(JNIEnv *env, jclass, jboolean r
 			+ field(game.title().name()) + '\t' + field(game.title().cover_url()) + '\n';
 	}
 	log_line('I', "cloud: %zu games listed, %zu in the library and %zu more in the plan", games.value()->visible().size(), owned, included);
-	log_close(log);
 	return bytes_of(env, lines);
 }
 

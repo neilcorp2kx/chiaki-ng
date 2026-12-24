@@ -21,6 +21,8 @@ struct Log
 static std::mutex mutex;
 static std::map<int, Log> logs;
 static int last_number = 0;
+/// Below 0, so that log_current() finds a session's log first
+static int last_side_number = 0;
 static thread_local int thread_number = 0;
 
 int log_open(const char *path, bool verbose)
@@ -49,6 +51,16 @@ int log_current()
 
 LogScope::LogScope(int number) : previous_(thread_number) { thread_number = number; }
 LogScope::~LogScope() { thread_number = previous_; }
+
+static int open_aside(const char *path)
+{
+	const std::lock_guard lock(mutex);
+	logs[--last_side_number] = {path ? std::fopen(path, "w") : nullptr, false};
+	return last_side_number;
+}
+
+SideLog::SideLog(const char *path) : number_(open_aside(path)), scope_(number_) {}
+SideLog::~SideLog() { log_close(number_); }
 
 void log_line(char level, const char *format, ...)
 {

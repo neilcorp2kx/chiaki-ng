@@ -20,6 +20,19 @@ public:
 private:
 	const int previous_;
 };
+/// The log of one call that may run beside a stream: only this thread writes to it, and it never becomes "the one opened last".
+class SideLog
+{
+public:
+	explicit SideLog(const char *path);
+	~SideLog();
+	SideLog(const SideLog &) = delete;
+	SideLog &operator=(const SideLog &) = delete;
+
+private:
+	const int number_;
+	const LogScope scope_;
+};
 /// level: E, W, I, V or D as in the app's logs
 [[gnu::format(printf, 2, 3)]] void log_line(char level, const char *format, ...);
 /// Writes what the core has logged since the last call.

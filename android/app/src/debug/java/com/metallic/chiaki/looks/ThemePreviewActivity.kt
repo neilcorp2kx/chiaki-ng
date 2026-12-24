@@ -10,6 +10,7 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -25,6 +26,9 @@ import com.metallic.chiaki.common.RegisteredHost
 import com.metallic.chiaki.common.ext.padForSystemBars
 import com.metallic.chiaki.databinding.StreamOverlayCardsBinding
 import com.metallic.chiaki.lib.DiscoveryHost
+import com.metallic.chiaki.trophies.GameTrophies
+import com.metallic.chiaki.trophies.RecentGame
+import com.metallic.chiaki.trophies.Trophy
 import com.metallic.chiaki.lib.PsnDevice
 import com.metallic.chiaki.lib.Target
 import android.util.Log
@@ -46,7 +50,7 @@ import com.metallic.chiaki.manualconsole.EditManualConsoleActivity
 
 /**
  * Debug builds only: the looks' screens with sample consoles, for screenshots without a console.
- * Extras: look (status_light, console_home), screen (home, empty, connect, stream, realstream, settings [category], regist, manual),
+ * Extras: look (status_light, console_home), screen (home, empty, connect, stream, trophies [games, sign in, none], realstream, settings [category], regist, manual),
  * psn (connect over PSN, default true), step (freeze the connect screen at this status), controller,
  * picture (LastPictures key of the picture for connect and realstream).
  */
@@ -129,12 +133,13 @@ class ThemePreviewActivity: AppCompatActivity()
 			finish()
 			return
 		}
-		setTheme(if(screen == "connect" || screen == "stream") style.streamTheme else style.mainTheme)
+		val overStream = screen == "stream" || screen.startsWith("trophies")
+		setTheme(if(screen == "connect" || overStream) style.streamTheme else style.mainTheme)
 		super.onCreate(savedInstanceState)
-		when(screen)
+		when
 		{
-			"connect" -> showConnect(style)
-			"stream" -> showStream(style)
+			screen == "connect" -> showConnect(style)
+			overStream -> showStream(style)
 			else -> showHome(style, if(screen == "empty") emptyList() else sampleHosts())
 		}
 	}
@@ -246,6 +251,13 @@ class ThemePreviewActivity: AppCompatActivity()
 			val quality = StreamQuality(60)
 			repeat(60) { quality.add(StreamQuality.Sample(if(intent.getBooleanExtra("struggling", false)) 38.0 else 59.0,
 				if(intent.getBooleanExtra("struggling", false)) 0.031 else 0.0, if(it == 24) 45.0 else 11.0 + it % 3)) }
+			sheet.onTrophies = {}
+			val screen = intent.getStringExtra("screen")
+			if(screen?.startsWith("trophies") == true)
+			{
+				showTrophies(screen, root)
+				return
+			}
 			sheet.show()
 			sheet.showQuality(quality)
 			return
@@ -310,6 +322,35 @@ class ThemePreviewActivity: AppCompatActivity()
 	{
 		super.onDestroy()
 		handler.removeCallbacksAndMessages(null)
+	}
+
+	private fun showTrophies(screen: String, root: ViewGroup)
+	{
+		val panel = TrophyPanel(this, root)
+		root.addView(panel.root)
+		val games = listOf("Lanternfall", "The Long Way Round: Definitive Edition", "Harbour Lights", "Copper & Salt", "Nine Winters", "Paper Rally")
+			.mapIndexed { i, name -> RecentGame("PPSA0000${i}_00", name) }
+		fun trophy(id: Int, grade: Trophy.Grade, name: String, detail: String, count: Long? = null, target: Long? = null, rate: Double? = null,
+			hidden: Boolean = false, earned: Boolean = false) = Trophy(id, grade, earned, if(earned) id * 1000L else null, hidden, count, target, rate, name, detail)
+		val trophies = GameTrophies("Lanternfall", 31, 44, listOf(
+			trophy(0, Trophy.Grade.PLATINUM, "Lamplighter", "Earn every other trophy", rate = 0.6),
+			trophy(1, Trophy.Grade.BRONZE, "Keeper of the shore", "Light every lamp by the lake", 18, 20, 31.0),
+			trophy(2, Trophy.Grade.SILVER, "Old roads", "Find the forgotten paths", 9, 12, 18.4),
+			trophy(3, Trophy.Grade.GOLD, "Last light", "Finish the story on Hard", rate = 4.2),
+			trophy(4, Trophy.Grade.BRONZE, "The door below", "Open the door under the mill", rate = 22.0, hidden = true),
+			trophy(5, Trophy.Grade.BRONZE, "First spark", "Light your first lamp", rate = 97.1, earned = true),
+			trophy(6, Trophy.Grade.SILVER, "Ten thousand steps and then some", "Walk all the way around the lake without using a boat or a lift", rate = 41.0, earned = true)))
+		panel.onChooseGame = { panel.showGames(games, games[0]) }
+		panel.onBackToTrophies = { panel.showTrophies(trophies, true) }
+		panel.onGame = { panel.showNoTrophies(it, true) }
+		panel.show()
+		when(screen)
+		{
+			"trophies games" -> panel.showGames(games, games[0])
+			"trophies sign in" -> panel.showMessage(R.string.trophies_sign_in_body, R.string.action_psn_sign_in)
+			"trophies none" -> panel.showNoTrophies(games[1], true)
+			else -> panel.showTrophies(trophies, true)
+		}
 	}
 
 	private fun registered(name: String, mac: Long) = RegisteredHost(

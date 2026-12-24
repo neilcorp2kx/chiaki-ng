@@ -3,6 +3,7 @@
 package com.metallic.chiaki.settings
 
 import android.app.Activity
+import android.content.DialogInterface
 import android.content.Intent
 import android.content.res.Resources
 import android.os.Bundle
@@ -12,11 +13,11 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import androidx.preference.*
-import com.metallic.chiaki.cloud.CloudAccount
 import com.metallic.chiaki.R
 import com.metallic.chiaki.lib.isCoreEngineAvailable
 import com.metallic.chiaki.common.Preferences
 import com.metallic.chiaki.common.PsnAccount
+import com.metallic.chiaki.common.PsnSignIn
 import com.metallic.chiaki.regist.PsnLoginActivity
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.metallic.chiaki.common.exportAndShareAllSettings
@@ -183,11 +184,12 @@ class SettingsFragment: PreferenceFragmentCompat(), TitleFragment
 		val context = context ?: return
 		val account = PsnAccount.get(context)
 		preferenceScreen?.findPreference<Preference>("psn_account")?.summary =
-			if(account.isSignedIn)
+			if(PsnSignIn.isPartial(context))
+				getString(R.string.preferences_psn_account_partial)
+			else if(account.isSignedIn)
 				getString(R.string.preferences_psn_account_signed_in, account.accountIdBase64)
 			else
 				getString(R.string.preferences_psn_account_signed_out)
-		preferenceScreen?.findPreference<Preference>("cloud_account")?.isVisible = CloudAccount.get(context).isSignedIn
 	}
 
 	private fun psnAccountClicked()
@@ -199,15 +201,20 @@ class SettingsFragment: PreferenceFragmentCompat(), TitleFragment
 			startActivity(Intent(context, PsnLoginActivity::class.java))
 			return
 		}
-		MaterialAlertDialogBuilder(context)
-			.setMessage(R.string.alert_message_psn_sign_out)
-			.setPositiveButton(R.string.action_psn_sign_out) { _, _ ->
-				account.signOut()
-				updatePsnAccountSummary()
-				updatePsnConsoles()
-			}
-			.setNegativeButton(android.R.string.cancel) { _, _ -> }
-			.show()
+		val signOut = { _: DialogInterface, _: Int ->
+			PsnSignIn.signOut(context)
+			updatePsnAccountSummary()
+			updatePsnConsoles()
+		}
+		val dialog = MaterialAlertDialogBuilder(context).setNegativeButton(android.R.string.cancel) { _, _ -> }
+		if(PsnSignIn.isPartial(context))
+			dialog.setMessage(R.string.alert_message_psn_partial)
+				.setPositiveButton(R.string.action_psn_sign_in) { _, _ -> startActivity(Intent(context, PsnLoginActivity::class.java)) }
+				.setNeutralButton(R.string.action_psn_sign_out, signOut)
+		else
+			dialog.setMessage(R.string.alert_message_psn_sign_out)
+				.setPositiveButton(R.string.action_psn_sign_out, signOut)
+		dialog.show()
 	}
 
 	companion object
@@ -359,17 +366,6 @@ class SettingsFragment: PreferenceFragmentCompat(), TitleFragment
 		})
 
 		preferenceScreen.findPreference<Preference>("psn_account")?.setOnPreferenceClickListener { psnAccountClicked(); true }
-		preferenceScreen.findPreference<Preference>("cloud_account")?.setOnPreferenceClickListener {
-			MaterialAlertDialogBuilder(context)
-				.setMessage(R.string.cloud_sign_out_message)
-				.setPositiveButton(R.string.action_psn_sign_out) { _, _ ->
-					CloudAccount.get(context).signOut()
-					updatePsnAccountSummary()
-				}
-				.setNegativeButton(android.R.string.cancel) { _, _ -> }
-				.show()
-			true
-		}
 		preferenceScreen.findPreference<Preference>("reset_controls")?.setOnPreferenceClickListener {
 			ControlsLayout.resetAll(context)
 			Toast.makeText(context, R.string.settings_reset_controls_done, Toast.LENGTH_SHORT).show()

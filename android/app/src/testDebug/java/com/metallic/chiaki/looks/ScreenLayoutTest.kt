@@ -83,7 +83,7 @@ class ScreenLayoutTest(private val look: String, private val screen: String, pri
 		@JvmStatic
 		@ParameterizedRobolectricTestRunner.Parameters(name = "{0} {1} {2} text {3}")
 		fun parameters() = listOf("console_home", "status_light").flatMap { look ->
-			(if(look == "console_home") listOf("home picture", "home resting") else emptyList()).plus(listOf("home", "empty", "connect", "stream", "settings", "regist", "manual")).flatMap { screen ->
+			(if(look == "console_home") listOf("home picture", "home resting", "trophies", "trophies games", "trophies sign in", "trophies none") else emptyList()).plus(listOf("home", "empty", "connect", "stream", "settings", "regist", "manual")).flatMap { screen ->
 				SIZES.keys.flatMap { size -> listOf(1f, 1.5f).map { arrayOf(look, screen, size, it) } }
 			}
 		}
