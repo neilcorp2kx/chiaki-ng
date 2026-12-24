@@ -8,10 +8,14 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
-import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.LinearLayout
+import androidx.constraintlayout.widget.ConstraintSet
+import androidx.constraintlayout.widget.ConstraintSet.BOTTOM
+import androidx.constraintlayout.widget.ConstraintSet.END
+import androidx.constraintlayout.widget.ConstraintSet.START
+import androidx.constraintlayout.widget.ConstraintSet.TOP
 import androidx.core.content.ContextCompat
 import androidx.core.view.isInvisible
 import androidx.core.view.isVisible
@@ -23,8 +27,8 @@ import com.metallic.chiaki.common.PsnDisplayHost
 import com.metallic.chiaki.databinding.HomeConsoleHomeBinding
 
 /**
- * Console home consoles screen: the last picture of the chosen console's stream fills the
- * screen, with its name and Play over it and a chip for every console. Choosing is by focus (D-pad)
+ * Console home consoles screen: the chosen console with the last picture of its stream on a
+ * cartridge, its name and Play, and a chip for every console. Choosing is by focus (D-pad)
  * or by a first tap; a second tap, or A, plays.
  */
 class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(activity, actions)
@@ -66,66 +70,129 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 			setupTile(tile) { items.size + i }
 			binding.tilesLayout.addView(tile)
 		}
-		arrange(wide = false, column = false)
 		binding.root.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
 			v.post { arrangeForSize() }
-			placePicture()
 		}
-		binding.bottomLayout.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placePicture() }
-		binding.contentScrollView.setOnScrollChangeListener { _, _, _, _, _ -> placePicture() }
 		show()
 	}
 
-	private var wide = false
-	private var column = false
+	/**
+	 * TALL: cartridge and name in the open middle, Play and the row of consoles within reach of the
+	 * thumbs. COLUMN: the same with the consoles in a column at the right, if all of them fit.
+	 * LOW: the cartridge at the left, name and Play beside it, the row of consoles below.
+	 */
+	private enum class Shape { TALL, COLUMN, LOW }
+	private data class Arrangement(val shape: Shape, val cartridgeWidth: Int)
+	private var arrangement: Arrangement? = null
 
 	private fun arrangeForSize()
 	{
-		if(binding.root.width == 0)
+		val width = binding.root.width
+		if(width == 0)
 			return
-		val wide = binding.root.width >= dp(600)
-		val room = binding.contentScrollView.run { height - paddingTop - paddingBottom } - dp(64 + 24 + 22)
-		val column = wide && (tiles.size + extraTiles.size) * (addTile.size + dp(8)) <= room
-		if(wide != this.wide || column != this.column)
-			arrange(wide, column)
+		val height = binding.contentScrollView.run { height - paddingTop - paddingBottom } - dp(64)
+		val shape = when
+		{
+			width < dp(600) -> Shape.TALL
+			binding.root.height < dp(480) -> Shape.LOW
+			(tiles.size + extraTiles.size) * (addTile.size + dp(8)) <= height - dp(2 * 22) -> Shape.COLUMN
+			else -> Shape.TALL
+		}
+		val cartridge = when(shape)
+		{
+			Shape.TALL -> minOf(width * 3 / 4, dp(400), CartridgeView.widthFor(height * 2 / 5))
+			Shape.COLUMN -> minOf(width - dp(2 * EDGE + CONSOLES + 32), dp(400), CartridgeView.widthFor(height / 2))
+			Shape.LOW -> minOf(width * 2 / 5, CartridgeView.widthFor(height - addTile.size - dp(14 + 12)))
+		}
+		val wanted = Arrangement(shape, cartridge)
+		if(wanted != arrangement)
+			arrange(wanted)
 	}
 
-	/**
-	 * Narrow: the consoles in a row below Play. Wide: at the right, with Play at the left, in a
-	 * column if all of them fit, so that Play never moves off the screen.
-	 */
-	private fun arrange(wide: Boolean, column: Boolean)
+	private fun arrange(arrangement: Arrangement)
 	{
-		this.wide = wide
-		this.column = column
-		val match = LinearLayout.LayoutParams.MATCH_PARENT
-		val wrap = LinearLayout.LayoutParams.WRAP_CONTENT
-		binding.bottomLayout.orientation = if(wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
-		binding.bottomLayout.gravity = Gravity.BOTTOM
-		binding.heroLayout.layoutParams = if(wide && !column)
-			LinearLayout.LayoutParams(dp(330), wrap).apply { marginEnd = dp(24) }
-		else if(wide)
-			LinearLayout.LayoutParams(0, wrap, 1f).apply { marginEnd = dp(32) }
-		else
-			LinearLayout.LayoutParams(match, wrap).apply { bottomMargin = dp(22) }
-		binding.actionsLayout.layoutParams = binding.actionsLayout.layoutParams.apply { width = if(column) dp(360) else match }
-		// The row scrolls out to the edges of the screen
-		val edge = if(column) 0 else dp(24)
-		val startEdge = if(wide) 0 else edge
-		binding.tilesScrollView.layoutParams = when
-		{
-			column -> LinearLayout.LayoutParams(dp(220), wrap)
-			wide -> LinearLayout.LayoutParams(0, wrap, 1f)
-			else -> LinearLayout.LayoutParams(match, wrap)
-		}.apply {
-			marginStart = -startEdge
-			marginEnd = -edge
+		this.arrangement = arrangement
+		val shape = arrangement.shape
+		val parent = ConstraintSet.PARENT_ID
+		val cartridge = R.id.cartridgeView
+		val hero = R.id.heroLayout
+		val play = R.id.actionsLayout
+		val consoles = R.id.tilesScrollView
+		val wrap = ConstraintSet.WRAP_CONTENT
+		val fill = ConstraintSet.MATCH_CONSTRAINT
+		ConstraintSet().apply {
+			clone(binding.stageLayout)
+			for(id in listOf(cartridge, hero, play, consoles))
+			{
+				val visible = getVisibility(id)
+				clear(id)
+				setVisibility(id, visible)
+				constrainHeight(id, wrap)
+				constrainWidth(id, fill)
+			}
+			// From the edge of the screen, in TALL to the other one
+			if(shape != Shape.TALL)
+				constrainWidth(cartridge, arrangement.cartridgeWidth + dp(2 * EDGE))
+			else
+				connect(cartridge, END, parent, END)
+			connect(cartridge, START, parent, START)
+			connect(cartridge, TOP, parent, TOP)
+			if(shape == Shape.LOW)
+			{
+				connect(cartridge, BOTTOM, consoles, TOP, dp(14))
+				for(id in listOf(hero, play))
+				{
+					connect(id, START, cartridge, END, dp(16))
+					setGoneMargin(id, START, dp(EDGE))
+					connect(id, END, parent, END, dp(EDGE))
+				}
+				connect(hero, TOP, parent, TOP)
+				connect(hero, BOTTOM, play, TOP)
+				connect(play, TOP, hero, BOTTOM, dp(12))
+				connect(play, BOTTOM, consoles, TOP, dp(14))
+				setVerticalChainStyle(hero, ConstraintSet.CHAIN_PACKED)
+			}
+			else
+			{
+				val column = shape == Shape.COLUMN
+				connect(cartridge, BOTTOM, hero, TOP)
+				connect(hero, TOP, cartridge, BOTTOM, dp(12))
+				connect(hero, BOTTOM, play, TOP, dp(24))
+				setVerticalChainStyle(cartridge, ConstraintSet.CHAIN_PACKED)
+				for(id in listOf(hero, play))
+				{
+					connect(id, START, parent, START, dp(EDGE))
+					if(column)
+						connect(id, END, consoles, START, dp(32))
+					else
+						connect(id, END, parent, END, dp(EDGE))
+					setHorizontalBias(id, 0f)
+				}
+				if(column)
+					connect(play, BOTTOM, parent, BOTTOM, dp(22))
+				else
+					connect(play, BOTTOM, consoles, TOP, dp(22))
+			}
+			constrainMaxWidth(play, dp(420))
+			setHorizontalBias(play, 0f)
+			connect(consoles, END, parent, END, if(shape == Shape.COLUMN) dp(EDGE) else 0)
+			connect(consoles, BOTTOM, parent, BOTTOM, dp(if(shape == Shape.LOW) 12 else 22))
+			if(shape == Shape.COLUMN)
+			{
+				constrainWidth(consoles, dp(CONSOLES))
+				connect(consoles, TOP, parent, TOP)
+			}
+			else
+				connect(consoles, START, parent, START)
+			applyTo(binding.stageLayout)
 		}
-		binding.tilesScrollView.setPadding(startEdge, 0, edge, 0)
-		// Beside Play the row must not scroll over it
-		binding.tilesScrollView.clipToPadding = wide && !column
-		binding.tilesLayout.orientation = if(column) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-		binding.heroNameTextView.textSize = if(column) 68f else 48f
+		binding.cartridgeView.cartridgeWidth = arrangement.cartridgeWidth
+		binding.cartridgeView.cartridgeStart = dp(EDGE)
+		// The row scrolls out to the edges of the screen
+		val edge = if(shape == Shape.COLUMN) 0 else dp(EDGE)
+		binding.tilesScrollView.setPadding(edge, 0, edge, 0)
+		binding.tilesLayout.orientation = if(shape == Shape.COLUMN) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+		binding.heroNameTextView.textSize = when(shape) { Shape.TALL -> 48f; Shape.COLUMN -> 60f; Shape.LOW -> 36f }
 		scrolledTo = null
 		layoutTiles()
 	}
@@ -137,6 +204,7 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 
 	private fun layoutTiles()
 	{
+		val column = arrangement?.shape == Shape.COLUMN
 		val all = tiles + extraTiles
 		all.forEachIndexed { i, tile ->
 			val console = i < tiles.size
@@ -153,15 +221,6 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 					marginStart = dp(8)
 			}
 		}
-	}
-
-	/** On a narrow screen the picture ends behind the name; on a wide one it fills the screen. */
-	private fun placePicture()
-	{
-		val top = binding.contentScrollView.top + binding.contentScrollView.paddingTop + binding.contentLayout.top +
-			binding.bottomLayout.top + binding.heroLayout.top - binding.contentScrollView.scrollY
-		binding.pictureView.textTop = top
-		binding.pictureView.pictureBottom = if(wide) 0 else top + dp(56)
 	}
 
 	/** Which picture is shown, and the state of LastPictures it was loaded in */
@@ -191,8 +250,6 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 	private fun setPicture(picture: LastPicture?)
 	{
 		this.picture = picture
-		binding.pictureView.setPicture(picture?.bitmap)
-		binding.ambientView.isVisible = picture == null
 	}
 
 	override fun refresh() = show()
@@ -284,6 +341,9 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 		}
 		val item = items.getOrNull(index)
 		showPicture(LastPictures.keyOf(item?.first?.registeredHost))
+		binding.cartridgeView.isVisible = item != null
+		// While the picture of another console is read, there is no cartridge
+		item?.let { (_, status) -> binding.cartridgeView.show(picture?.bitmap, status.light) }
 		binding.secondaryButton.contentDescription = null
 		if(item == null)
 			binding.primaryButton.setOnClickListener { primaryAction(it) }
@@ -383,5 +443,12 @@ class ConsoleHomeScreen(activity: Activity, actions: HomeActions): HomeScreen(ac
 			return true
 		}
 		return false
+	}
+
+	companion object
+	{
+		/** Space at the sides, and the width of the column of consoles, in dp */
+		private const val EDGE = 24
+		private const val CONSOLES = 220
 	}
 }

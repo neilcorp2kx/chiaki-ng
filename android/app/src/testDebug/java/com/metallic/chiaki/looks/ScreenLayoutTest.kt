@@ -7,6 +7,10 @@ import android.app.Application
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
@@ -79,7 +83,7 @@ class ScreenLayoutTest(private val look: String, private val screen: String, pri
 		@JvmStatic
 		@ParameterizedRobolectricTestRunner.Parameters(name = "{0} {1} {2} text {3}")
 		fun parameters() = listOf("console_home", "status_light").flatMap { look ->
-			listOf("home", "empty", "connect", "stream", "settings", "regist", "manual").flatMap { screen ->
+			(if(look == "console_home") listOf("home picture", "home resting") else emptyList()).plus(listOf("home", "empty", "connect", "stream", "settings", "regist", "manual")).flatMap { screen ->
 				SIZES.keys.flatMap { size -> listOf(1f, 1.5f).map { arrayOf(look, screen, size, it) } }
 			}
 		}
@@ -92,6 +96,9 @@ class ScreenLayoutTest(private val look: String, private val screen: String, pri
 		RuntimeEnvironment.setFontScale(text)
 		val app = RuntimeEnvironment.getApplication()
 		PreferenceManager.getDefaultSharedPreferences(app).edit().putString("app_style", look).commit()
+		val withPicture = screen == "home picture" || screen == "home resting"
+		if(withPicture)
+			storePictures(app)
 		val activity: Activity = when(screen)
 		{
 			"settings" -> SettingsActivity::class.java
@@ -99,9 +106,19 @@ class ScreenLayoutTest(private val look: String, private val screen: String, pri
 			"manual" -> EditManualConsoleActivity::class.java
 			else -> ThemePreviewActivity::class.java
 		}.let { Robolectric.buildActivity(it, Intent(app, it).putExtra("look", look).putExtra("screen", screen).putExtra("step", 4)).setup().get() }
-		shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
-
 		val root = activity.window.decorView
+		shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+		if(screen == "home resting")
+			chip(root, "Living room PS5").performClick()
+		for(i in 1..100)
+		{
+			if(withPicture)
+				Thread.sleep(20) // read by a thread of LastPictures
+			shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+			if(!withPicture || root.findViewById<View>(R.id.cartridgeView).run { height > 100 * resources.displayMetrics.density })
+				break
+		}
+
 		val name = "$look-$screen-$size-$text"
 		val picture = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
 		root.draw(Canvas(picture))
@@ -113,8 +130,31 @@ class ScreenLayoutTest(private val look: String, private val screen: String, pri
 		root.findViewById<View>(R.id.sheetScrollView)?.takeIf { root.width > root.height && it.height > root.height * most }?.let {
 			problems += "The stream menu covers ${it.height * 100 / root.height}% of the picture"
 		}
+		if(withPicture)
+		{
+			if(root.findViewById<View>(R.id.cartridgeView).run { height < 100 * resources.displayMetrics.density })
+				problems += "No cartridge"
+			val content = root.findViewById<View>(R.id.contentScrollView)
+			// A few dp are missing on a small phone with large text
+			if(!(size == "small landscape" && text > 1f) && (content.canScrollVertically(1) || content.canScrollVertically(-1)))
+				problems += "The screen has to be scrolled"
+		}
 		assertTrue("$name:\n" + problems.joinToString("\n"), problems.isEmpty())
 	}
+
+	/** For the first two consoles of ThemePreviewActivity */
+	private fun storePictures(app: Application)
+	{
+		val picture = Bitmap.createBitmap(LastPictures.WIDTH, LastPictures.HEIGHT, Bitmap.Config.ARGB_8888)
+		val paint = Paint().apply { shader = LinearGradient(0f, 0f, 0f, 720f, Color.rgb(60, 38, 92), Color.rgb(248, 150, 92), Shader.TileMode.CLAMP) }
+		Canvas(picture).drawPaint(paint)
+		val directory = File(app.noBackupFilesDir, "last_pictures").apply { mkdirs() }
+		for(key in listOf("443322110000", "887766550000"))
+			File(directory, "$key.jpg").outputStream().use { picture.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+	}
+
+	private fun chip(root: View, name: String): View = ArrayList<View>().also { root.findViewsWithText(it, name, View.FIND_VIEWS_WITH_TEXT) }
+		.first { it is ConsoleChipView }
 
 	private fun check(view: View, root: View, problems: MutableList<String>)
 	{

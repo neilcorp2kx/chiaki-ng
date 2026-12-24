@@ -19,9 +19,8 @@ import com.metallic.chiaki.R
 import kotlin.math.roundToInt
 
 /**
- * The last picture of a stream behind the text of the Console home look. It fills the view down to
- * pictureBottom and darkens towards textTop, so the text can be read on any picture. While
- * connecting, clarity takes it from dark and blurred (0) to clear (1).
+ * The last picture of a stream behind the text of the Console home connect screen. It darkens
+ * towards textTop, so the text can be read on any picture. While connecting, clarity takes it from dark and blurred (0) to clear (1).
  */
 class LastPictureView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null): View(context, attrs)
 {
@@ -44,15 +43,9 @@ class LastPictureView @JvmOverloads constructor(context: Context, attrs: Attribu
 	private var clarityTarget = 1f
 	private var clarity = 1f
 
-	/** Where the picture ends, in pixels; 0 for the whole view */
-	var pictureBottom = 0
-		set(value) { if(field != value) { field = value; updateShade(); invalidate() } }
-
 	/** Where the text over the picture starts, in pixels */
 	var textTop = 0
 		set(value) { if(field != value) { field = value; updateShade(); invalidate() } }
-
-	val hasPicture get() = current != null
 
 	/** @param blurred also prepare the blurred versions, for a clarity below 1 */
 	fun setPicture(bitmap: Bitmap?, blurred: Boolean = false)
@@ -107,8 +100,6 @@ class LastPictureView @JvmOverloads constructor(context: Context, attrs: Attribu
 	private val source = Rect()
 	private val target = RectF()
 
-	private val pictureEnd get() = if(pictureBottom in 1 until height) pictureBottom else height
-
 	override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int)
 	{
 		super.onSizeChanged(w, h, oldw, oldh)
@@ -117,14 +108,12 @@ class LastPictureView @JvmOverloads constructor(context: Context, attrs: Attribu
 
 	private fun updateShade()
 	{
-		val end = pictureEnd.toFloat()
+		val end = height.toFloat()
 		if(end <= 0f)
 			return
 		val text = (textTop / end).coerceIn(0.02f, 0.98f)
-		// The picture fades out completely where it ends above the bottom of the view
-		val last = if(pictureEnd < height) 0xff else 0xf0
 		shadePaint.shader = LinearGradient(0f, 0f, 0f, end,
-			intArrayOf(ColorUtils.setAlphaComponent(midnight, 0), ColorUtils.setAlphaComponent(midnight, 0), ColorUtils.setAlphaComponent(midnight, 0xcc), ColorUtils.setAlphaComponent(midnight, last)),
+			intArrayOf(ColorUtils.setAlphaComponent(midnight, 0), ColorUtils.setAlphaComponent(midnight, 0), ColorUtils.setAlphaComponent(midnight, 0xcc), ColorUtils.setAlphaComponent(midnight, 0xf0)),
 			floatArrayOf(0f, text * 0.5f, text, 1f), Shader.TileMode.CLAMP)
 		// For the status bar and the buttons at the top
 		topPaint.shader = LinearGradient(0f, 0f, 0f, 110 * density,
@@ -136,7 +125,7 @@ class LastPictureView @JvmOverloads constructor(context: Context, attrs: Attribu
 		super.onDraw(canvas)
 		if(current == null && previous == null || width == 0 || height == 0)
 			return
-		target.set(0f, 0f, width.toFloat(), pictureEnd.toFloat())
+		target.set(0f, 0f, width.toFloat(), height.toFloat())
 		previous?.let { drawLayers(canvas, it, if(current == null) 1f - fade else 1f) }
 		current?.let { drawLayers(canvas, it, fade) }
 		if(clarity < 1f)
